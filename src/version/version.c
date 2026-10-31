@@ -3,6 +3,8 @@
 #include "../account/account.h"
 #include "../config/config.h"
 #include "../mod/mod.h"
+#include "common/http.h"
+#include "common/json.h"
 #include "install.h"
 #include <cjson/cJSON.h>
 #include <dirent.h>
@@ -103,32 +105,7 @@ void init_versions(VersionState *state, ConfigState *ConfigState) {
         char json_path[1600]; // versionPath(1023) + jsonName(511) + NUL
         snprintf(json_path, sizeof(json_path), "%s%s", versionPath, jsonName);
 
-        FILE *json_file = fopen(json_path, "r");
-        if (!json_file) {
-          continue; // 无法打开文件，跳过
-        }
-
-        fseek(json_file, 0, SEEK_END);
-        long json_file_size = ftell(json_file);
-        fseek(json_file, 0, SEEK_SET);
-
-        if (json_file_size <= 0) {
-          fclose(json_file);
-          continue;
-        }
-
-        char *json_data = malloc(json_file_size + 1);
-        if (!json_data) {
-          fclose(json_file);
-          continue;
-        }
-
-        size_t read_size = fread(json_data, 1, json_file_size, json_file);
-        json_data[read_size] = '\0';
-        fclose(json_file);
-
-        cJSON *json = cJSON_Parse(json_data);
-        free(json_data);
+        cJSON *json = json_read_file(json_path);
 
         if (json) {
           cJSON *game_version = cJSON_GetObjectItem(json, "gameVersion");
@@ -275,22 +252,7 @@ void init_versions(VersionState *state, ConfigState *ConfigState) {
     char vc_path[512];
     snprintf(vc_path, sizeof(vc_path), "%s/versions/%s/tmcl.json", gameDir,
              state->versions[i].name);
-    FILE *vcf = fopen(vc_path, "r");
-    if (!vcf)
-      continue;
-    fseek(vcf, 0, SEEK_END);
-    long vsz = ftell(vcf);
-    fseek(vcf, 0, SEEK_SET);
-    char *vdata = malloc(vsz + 1);
-    if (!vdata) {
-      fclose(vcf);
-      continue;
-    }
-    fread(vdata, 1, vsz, vcf);
-    vdata[vsz] = '\0';
-    fclose(vcf);
-    cJSON *vc = cJSON_Parse(vdata);
-    free(vdata);
+    cJSON *vc = json_read_file(vc_path);
     if (!vc)
       continue;
     cJSON *j;
@@ -325,13 +287,7 @@ static void save_version_config(VersionState *state, int index,
   if (state->versions[index].jvm_args_extra[0])
     cJSON_AddStringToObject(root, "jvm_args",
                             state->versions[index].jvm_args_extra);
-  char *js = cJSON_Print(root);
-  FILE *f = fopen(vc_path, "w");
-  if (f) {
-    fputs(js, f);
-    fclose(f);
-  }
-  free(js);
+  json_write_file(vc_path, root);
   cJSON_Delete(root);
 }
 
@@ -460,23 +416,7 @@ static int rules_ok(cJSON *rules) {
 static cJSON *read_ver_json(const char *mcdir, const char *vname) {
   char path[512];
   snprintf(path, sizeof(path), "%s/versions/%s/%s.json", mcdir, vname, vname);
-  FILE *f = fopen(path, "r");
-  if (!f)
-    return NULL;
-  fseek(f, 0, SEEK_END);
-  long sz = ftell(f);
-  fseek(f, 0, SEEK_SET);
-  char *data = malloc(sz + 1);
-  if (!data) {
-    fclose(f);
-    return NULL;
-  }
-  fread(data, 1, sz, f);
-  data[sz] = '\0';
-  fclose(f);
-  cJSON *json = cJSON_Parse(data);
-  free(data);
-  return json;
+  return json_read_file(path);
 }
 
 // 将一个 arguments 数组（jvm 或 game）展开追加到 args 列表
@@ -711,25 +651,18 @@ void begin_version(VersionState *state, ConfigState *ConfigState) {
     if (need_dl) {
       printf("Downloading authlib-injector...\n");
       // 先通过 API 获取真实下载 URL
-      char url_buf[512] = {0};
-      FILE *fp =
-          popen("curl -sL "
-                "'https://authlib-injector.yushi.moe/artifact/latest.json'",
-                "r");
-      if (fp) {
-        fread(url_buf, 1, sizeof(url_buf) - 1, fp);
-        pclose(fp);
-        cJSON *latest = cJSON_Parse(url_buf);
+      char *latest_text = http_get_memory(
+          "https://authlib-injector.yushi.moe/artifact/latest.json", NULL, NULL);
+      if (latest_text) {
+        cJSON *latest = cJSON_Parse(latest_text);
         if (latest) {
           cJSON *dl = cJSON_GetObjectItem(latest, "download_url");
           if (dl && cJSON_IsString(dl)) {
-            char dcmd[1280];
-            snprintf(dcmd, sizeof(dcmd), "curl -s -L -o \"%s\" \"%s\"",
-                     injector_path, dl->valuestring);
-            system(dcmd);
+            http_download_file(dl->valuestring, injector_path, NULL);
           }
           cJSON_Delete(latest);
         }
+        free(latest_text);
       }
     }
     if (access(injector_path, F_OK) == 0) {
@@ -1033,34 +966,11 @@ void rename_version(VersionState *state, int index, ConfigState *ConfigState) {
       // 更新 JSON 文件中的 id 字段
       char json_path[1024]; // new_dir(599) + 名字(≤63) + ".json" = 669
       snprintf(json_path, sizeof(json_path), "%s/%s.json", new_dir, new_name);
-      FILE *jf = fopen(json_path, "r");
-      if (jf) {
-        fseek(jf, 0, SEEK_END);
-        long sz = ftell(jf);
-        rewind(jf);
-        char *js = malloc(sz + 1);
-        if (js) {
-          fread(js, 1, sz, jf);
-          js[sz] = '\0';
-          fclose(jf);
-          cJSON *json = cJSON_Parse(js);
-          free(js);
-          if (json) {
-            cJSON_ReplaceItemInObject(json, "id", cJSON_CreateString(new_name));
-            char *out = cJSON_Print(json);
-            if (out) {
-              FILE *of = fopen(json_path, "w");
-              if (of) {
-                fprintf(of, "%s", out);
-                fclose(of);
-              }
-              free(out);
-            }
-            cJSON_Delete(json);
-          }
-        } else {
-          fclose(jf);
-        }
+      cJSON *json = json_read_file(json_path);
+      if (json) {
+        cJSON_ReplaceItemInObject(json, "id", cJSON_CreateString(new_name));
+        json_write_file(json_path, json);
+        cJSON_Delete(json);
       }
       // 刷新版本列表
       init_versions(state, ConfigState);
@@ -1125,27 +1035,12 @@ static void check_complete(VersionState *state, int index,
   snprintf(json_path, sizeof(json_path), "%s/versions/%s/%s.json", mcdir,
            state->versions[index].name, state->versions[index].name);
 
-  FILE *jf = fopen(json_path, "r");
-  if (!jf) {
-    printf("Failed to open version JSON.\n");
-    goto cc_done;
-  }
-  fseek(jf, 0, SEEK_END);
-  long jsz = ftell(jf);
-  fseek(jf, 0, SEEK_SET);
-  char *jdata = malloc(jsz + 1);
-  if (!jdata) {
-    fclose(jf);
-    goto cc_done;
-  }
-  fread(jdata, 1, jsz, jf);
-  jdata[jsz] = '\0';
-  fclose(jf);
-
-  cJSON *root = cJSON_Parse(jdata);
-  free(jdata);
+  cJSON *root = json_read_file(json_path);
   if (!root) {
-    printf("Failed to parse version JSON.\n");
+    if (access(json_path, F_OK) != 0)
+      printf("Failed to open version JSON.\n");
+    else
+      printf("Failed to parse version JSON.\n");
     goto cc_done;
   }
 
@@ -1223,13 +1118,11 @@ static void check_complete(VersionState *state, int index,
         char url[1024];
         snprintf(url, sizeof(url), "https://libraries.minecraft.net/%s",
                  lib_path + strlen(mcdir) + strlen("/libraries/"));
-        char dcmd[4096]; // url(1023) + lib_path(511)×2 + 命令字面量
-        snprintf(
-            dcmd, sizeof(dcmd),
-            "mkdir -p \"$(dirname '%s')\" && "
-            "curl -s -L --connect-timeout 15 --max-time 120 -o \"%s\" \"%s\"",
-            lib_path, lib_path, url);
-        if (system(dcmd) == 0 && access(lib_path, F_OK) == 0) {
+        HttpOpts opts = {0};
+        opts.connect_timeout_sec = 15;
+        opts.max_time_sec = 120;
+        if (http_download_file(url, lib_path, &opts) == HTTP_OK &&
+            access(lib_path, F_OK) == 0) {
           printf("    \033[32mOK\033[0m\n");
           missing++;
         } else {
@@ -1247,20 +1140,8 @@ static void check_complete(VersionState *state, int index,
       char ai_path[512];
       snprintf(ai_path, sizeof(ai_path), "%s/assets/indexes/%s.json", mcdir,
                ai_id->valuestring);
-      FILE *aif = fopen(ai_path, "r");
-      if (aif) {
-        fseek(aif, 0, SEEK_END);
-        long asz = ftell(aif);
-        fseek(aif, 0, SEEK_SET);
-        char *adata = malloc(asz + 1);
-        if (adata) {
-          fread(adata, 1, asz, aif);
-          adata[asz] = '\0';
-        }
-        fclose(aif);
-        cJSON *ai_root = adata ? cJSON_Parse(adata) : NULL;
-        free(adata);
-        if (ai_root) {
+      cJSON *ai_root = json_read_file(ai_path);
+      if (ai_root) {
           cJSON *objects = cJSON_GetObjectItem(ai_root, "objects");
           if (objects && cJSON_IsObject(objects)) {
             int a_total = 0, a_ok = 0, a_dl = 0, a_fail = 0;
@@ -1280,14 +1161,15 @@ static void check_complete(VersionState *state, int index,
                 continue;
               }
               printf("  Asset: %s\n", obj->string);
-              char dcmd[2048]; // obj_path(599)×2 + hash(40) + first2 + 字面量
-              snprintf(dcmd, sizeof(dcmd),
-                       "mkdir -p \"$(dirname '%s')\" && "
-                       "curl -s -L --connect-timeout 15 --max-time 120 -o "
-                       "\"%s\" "
-                       "\"https://resources.download.minecraft.net/%s/%s\"",
-                       obj_path, obj_path, first2, hash->valuestring);
-              if (system(dcmd) == 0 && access(obj_path, F_OK) == 0) {
+              char asset_url[1024];
+              snprintf(asset_url, sizeof(asset_url),
+                       "https://resources.download.minecraft.net/%s/%s", first2,
+                       hash->valuestring);
+              HttpOpts opts = {0};
+              opts.connect_timeout_sec = 15;
+              opts.max_time_sec = 120;
+              if (http_download_file(asset_url, obj_path, &opts) == HTTP_OK &&
+                  access(obj_path, F_OK) == 0) {
                 printf("    \033[32mOK\033[0m\n");
                 a_dl++;
               } else {
@@ -1304,7 +1186,6 @@ static void check_complete(VersionState *state, int index,
             failed += a_fail;
           }
           cJSON_Delete(ai_root);
-        }
       }
     }
   }
@@ -1798,35 +1679,14 @@ void append_json_libraries(const char *minecraft_dir, const char *version_name,
   snprintf(json_path, sizeof(json_path), "%s/versions/%s/%s.json",
            minecraft_dir, version_name, version_name);
 
-  FILE *file = fopen(json_path, "r");
-  if (!file) {
-    return;
-  }
-
-  fseek(file, 0, SEEK_END);
-  long file_size = ftell(file);
-  fseek(file, 0, SEEK_SET);
-
-  char *json_data = malloc(file_size + 1);
-  if (!json_data) {
-    fclose(file);
-    return;
-  }
-
-  fread(json_data, 1, file_size, file);
-  json_data[file_size] = '\0';
-  fclose(file);
-
-  cJSON *root = cJSON_Parse(json_data);
+  cJSON *root = json_read_file(json_path);
   if (!root) {
-    free(json_data);
     return;
   }
 
   cJSON *libraries = cJSON_GetObjectItem(root, "libraries");
   if (!libraries) {
     cJSON_Delete(root);
-    free(json_data);
     return;
   }
 
@@ -1911,7 +1771,6 @@ void append_json_libraries(const char *minecraft_dir, const char *version_name,
   }
 
   cJSON_Delete(root);
-  free(json_data);
 }
 
 // 从json读取并构建classpath（支持继承链）

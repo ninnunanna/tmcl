@@ -1,4 +1,5 @@
 #include "config.h"
+#include "common/json.h"
 #include <cjson/cJSON.h>
 #include <dirent.h>
 #include <limits.h>
@@ -55,65 +56,42 @@ void config_init(ConfigState *state) {
     mkdir(tmcl_dir, 0755);
   }
 
-  // 读取文件内容
-  FILE *file = fopen(tmcl_config_path, "r");
+  // 读取并解析配置文件
+  cJSON *root = json_read_file(tmcl_config_path);
 
   bool need_write = 0;
-  if (file != NULL) {
-    // 获取文件大小
-    fseek(file, 0, SEEK_END);
-    long file_size = ftell(file);
-    fseek(file, 0, SEEK_SET);
-
-    // 读取文件内容
-    char *file_content = malloc(file_size + 1);
-
-    fread(file_content, 1, file_size, file);
-    file_content[file_size] = '\0';
-    fclose(file);
-
-    // 解析 JSON
-    cJSON *root = cJSON_Parse(file_content);
-    free(file_content);
-
-    if (root == NULL) {
-      for (int i = 0; i < state->item_count; i++) {
-        strcpy(state->items[i].value, default_values[i]);
-      }
-      need_write = 1;
-    } else {
-      // 从 cJSON 对象创建配置结构体
-      // 从 JSON 提取值
-      for (int i = 0; i < state->item_count; i++) {
-        cJSON *item = cJSON_GetObjectItem(root, keys[i]);
-        if (item == NULL) {
-          strcpy(state->items[i].value, default_values[i]);
-          need_write = 1;
-        } else {
-          strcpy(state->items[i].value, item->valuestring);
-        }
-      }
-      // 读取用户添加的 java 路径（隐藏配置项 java_paths，JSON 数组）
-      cJSON *paths = cJSON_GetObjectItem(root, "java_paths");
-      if (cJSON_IsArray(paths)) {
-        cJSON *p;
-        int n = 0;
-        cJSON_ArrayForEach(p, paths) {
-          if (n >= MAX_JAVA_PATHS)
-            break;
-          if (cJSON_IsString(p) && p->valuestring && p->valuestring[0])
-            snprintf(state->user_java_paths[n++], JAVA_PATH_LEN, "%s",
-                     p->valuestring);
-        }
-        state->user_java_path_count = n;
-      }
-    }
-    cJSON_Delete(root);
-  } else {
+  if (root == NULL) {
     for (int i = 0; i < state->item_count; i++) {
       strcpy(state->items[i].value, default_values[i]);
     }
     need_write = 1;
+  } else {
+    // 从 cJSON 对象创建配置结构体
+    // 从 JSON 提取值
+    for (int i = 0; i < state->item_count; i++) {
+      cJSON *item = cJSON_GetObjectItem(root, keys[i]);
+      if (item == NULL) {
+        strcpy(state->items[i].value, default_values[i]);
+        need_write = 1;
+      } else {
+        strcpy(state->items[i].value, item->valuestring);
+      }
+    }
+    // 读取用户添加的 java 路径（隐藏配置项 java_paths，JSON 数组）
+    cJSON *paths = cJSON_GetObjectItem(root, "java_paths");
+    if (cJSON_IsArray(paths)) {
+      cJSON *p;
+      int n = 0;
+      cJSON_ArrayForEach(p, paths) {
+        if (n >= MAX_JAVA_PATHS)
+          break;
+        if (cJSON_IsString(p) && p->valuestring && p->valuestring[0])
+          snprintf(state->user_java_paths[n++], JAVA_PATH_LEN, "%s",
+                   p->valuestring);
+      }
+      state->user_java_path_count = n;
+    }
+    cJSON_Delete(root);
   }
 
   // 如果 memory 值为 "auto"，展开为 "auto(实际数值)"
@@ -838,21 +816,8 @@ void config_write(ConfigState *state) {
     cJSON_AddItemToArray(paths, cJSON_CreateString(state->user_java_paths[i]));
   cJSON_AddItemToObject(root, "java_paths", paths);
 
-  char *json_string = cJSON_Print(root);
-
-  // 写入文件
-  FILE *file = fopen(state->tmcl_config_path, "w");
-  if (file == NULL) {
-    // failed
-    free(json_string);
-    cJSON_Delete(root);
-  }
-
-  fputs(json_string, file);
-  fclose(file);
-
-  // 清理内存
-  free(json_string);
+  // 写入文件；失败时由 json_write_file 返回 -1，不再解引用空 FILE
+  json_write_file(state->tmcl_config_path, root);
   cJSON_Delete(root);
 }
 

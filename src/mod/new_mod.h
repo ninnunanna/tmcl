@@ -34,6 +34,4 @@ void new_mod_page(NewModState *state, ConfigState *ConfigState);
 
 void new_mod_cleanup(NewModState *state);
 
-void new_mod_page(NewModState *state, ConfigState *ConfigState);
-
 #endif

@@ -1,5 +1,8 @@
 // account.c — 账户管理
 #include "account.h"
+#include "common/file.h"
+#include "common/http.h"
+#include "common/json.h"
 #include <cjson/cJSON.h>
 #include <ncurses.h>
 #include <stdio.h>
@@ -9,7 +12,7 @@
 #include <unistd.h>
 
 // ------函数声明------
-void no_microsoft();
+void no_microsoft(void);
 
 /* ── Microsoft OAuth constants ── */
 #define MICROSOFT_CLIENT_ID "00000000402b5328"
@@ -19,57 +22,29 @@ void no_microsoft();
   "https://api.minecraftservices.com/entitlements/mcstore"
 #define MS_SCOPE "XboxLive.signin offline_access"
 
-// ======================== curl 辅助 ========================
-// 执行 curl POST/GET，返回响应体（动态分配，调用者 free）
-// content_type: "application/json" 或 "application/x-www-form-urlencoded"
-static char *curl_fetch(const char *url, const char *post_data,
-                        const char *auth_header, const char *content_type) {
-  char cmd[8192];
-  int off;
-  if (post_data) {
-    off = snprintf(cmd, sizeof(cmd),
-                   "curl -s -L -H 'Content-Type: %s' %s--data-raw '%s' '%s'",
-                   content_type, auth_header ? "-H '" : "", post_data, url);
-    // Insert auth header if present (after -H)
-    if (auth_header) {
-      // Rebuild: put auth header between Content-Type and --data-raw
-      off = snprintf(cmd, sizeof(cmd),
-                     "curl -s -L -H 'Content-Type: %s' -H '%s' "
-                     "--data-raw '%s' '%s'",
-                     content_type, auth_header, post_data, url);
-    }
-  } else {
-    if (auth_header) {
-      off = snprintf(cmd, sizeof(cmd),
-                     "curl -s -L -H 'Content-Type: %s' -H '%s' '%s'",
-                     content_type, auth_header, url);
-    } else {
-      off = snprintf(cmd, sizeof(cmd), "curl -s -L -H 'Content-Type: %s' '%s'",
-                     content_type, url);
-    }
+// ======================== HTTP 辅助 ========================
+// 统一走 common/http：POST/GET 返回响应体（动态分配，调用者 free）。
+// 保留旧辅助函数的语义：空响应返回 NULL（Yggdrasil validate 的 204 走
+// 刷新分支），非空错误 JSON 原样返回给调用方解析。
+static char *account_http_fetch(const char *url, const char *post_data,
+                                const char *auth_header,
+                                const char *content_type) {
+  const char *headers[1] = {0};
+  HttpOpts opts = {0};
+  if (auth_header) {
+    headers[0] = auth_header;
+    opts.headers = headers;
+    opts.header_count = 1;
   }
-  if (off < 0 || off >= (int)sizeof(cmd))
-    return NULL;
 
-  FILE *p = popen(cmd, "r");
-  if (!p)
+  char *body = post_data
+                   ? http_post_memory(url, post_data, content_type, &opts)
+                   : http_get_memory(url, content_type, &opts);
+  if (body && body[0] == '\0') {
+    free(body);
     return NULL;
-
-  char *buf = NULL;
-  size_t cap = 0, len = 0;
-  char chunk[4096];
-  while (fgets(chunk, sizeof(chunk), p)) {
-    size_t cl = strlen(chunk);
-    if (len + cl + 1 > cap) {
-      cap = cap ? cap * 2 : 4096;
-      buf = realloc(buf, cap);
-    }
-    memcpy(buf + len, chunk, cl);
-    len += cl;
-    buf[len] = '\0';
   }
-  pclose(p);
-  return buf;
+  return body;
 }
 
 // ======================== 离线 UUID 生成 (UUID v3) ========================
@@ -128,7 +103,7 @@ static char *ms_xbox_auth(const char *ms_token) {
       ms_token);
   if (!post)
     return NULL;
-  char *resp = curl_fetch("https://user.auth.xboxlive.com/user/authenticate",
+  char *resp = account_http_fetch("https://user.auth.xboxlive.com/user/authenticate",
                           post, NULL, "application/json");
   free(post);
   if (!resp)
@@ -152,7 +127,7 @@ static char *ms_xsts_auth(const char *xbox_token) {
            xbox_token);
   if (!post)
     return NULL;
-  char *resp = curl_fetch("https://xsts.auth.xboxlive.com/xsts/authorize", post,
+  char *resp = account_http_fetch("https://xsts.auth.xboxlive.com/xsts/authorize", post,
                           NULL, "application/json");
   free(post);
   if (!resp)
@@ -201,7 +176,7 @@ static char *ms_mc_login(const char *xsts_json) {
   if (!post)
     return NULL;
 
-  char *resp = curl_fetch(
+  char *resp = account_http_fetch(
       "https://api.minecraftservices.com/authentication/login_with_xbox", post,
       NULL, "application/json");
   free(post);
@@ -223,7 +198,7 @@ static int ms_profile(const char *mc_token, char *uuid_out, size_t uuid_sz,
   asprintf(&ah, "Authorization: Bearer %s", mc_token);
   if (!ah)
     return 0;
-  char *resp = curl_fetch("https://api.minecraftservices.com/minecraft/profile",
+  char *resp = account_http_fetch("https://api.minecraftservices.com/minecraft/profile",
                           NULL, ah, "application/json");
   free(ah);
   if (!resp)
@@ -254,7 +229,7 @@ static char *ms_device_code_req(char **user_code_out, char **verify_uri_out,
            MICROSOFT_CLIENT_ID, MS_SCOPE);
   if (!post)
     return NULL;
-  char *resp = curl_fetch(MS_DEVICECODE_URL, post, NULL,
+  char *resp = account_http_fetch(MS_DEVICECODE_URL, post, NULL,
                           "application/x-www-form-urlencoded");
   free(post);
   if (!resp)
@@ -291,7 +266,7 @@ static int ms_check_ownership(const char *mc_token) {
   if (!auth)
     return 0;
 
-  char *resp = curl_fetch(MS_ENTITLEMENTS_URL, NULL, auth, "application/json");
+  char *resp = account_http_fetch(MS_ENTITLEMENTS_URL, NULL, auth, "application/json");
   free(auth);
   if (!resp)
     return 0;
@@ -334,7 +309,7 @@ static cJSON *ygg_auth(const char *server, const char *email,
            email, password);
   if (!post)
     return NULL;
-  char *resp = curl_fetch(server, post, NULL, "application/json");
+  char *resp = account_http_fetch(server, post, NULL, "application/json");
   free(post);
   if (!resp)
     return NULL;
@@ -486,7 +461,7 @@ static int ms_full_login(char *name_out, size_t name_sz, char *uuid_out,
     if (!post)
       break;
 
-    char *resp = curl_fetch(MS_TOKEN_URL, post, NULL,
+    char *resp = account_http_fetch(MS_TOKEN_URL, post, NULL,
                             "application/x-www-form-urlencoded");
     free(post);
     poll_attempts++;
@@ -661,7 +636,7 @@ static int ms_refresh(const char *refresh_token, char *mc_token_out,
     return 0;
 
   char *resp =
-      curl_fetch(MS_TOKEN_URL, post, NULL, "application/x-www-form-urlencoded");
+      account_http_fetch(MS_TOKEN_URL, post, NULL, "application/x-www-form-urlencoded");
   free(post);
   if (!resp)
     return 0;
@@ -712,7 +687,7 @@ static void ygg_refresh_token(AccountInfo *a) {
   char validate_url[512];
   snprintf(validate_url, sizeof(validate_url), "%s/authserver/validate",
            a->auth_server);
-  char *v_resp = curl_fetch(validate_url, vp, NULL, "application/json");
+  char *v_resp = account_http_fetch(validate_url, vp, NULL, "application/json");
   free(vp);
   if (v_resp) {
     free(v_resp);
@@ -728,7 +703,7 @@ static void ygg_refresh_token(AccountInfo *a) {
   char refresh_url[512];
   snprintf(refresh_url, sizeof(refresh_url), "%s/authserver/refresh",
            a->auth_server);
-  char *r_resp = curl_fetch(refresh_url, rp, NULL, "application/json");
+  char *r_resp = account_http_fetch(refresh_url, rp, NULL, "application/json");
   free(rp);
   if (!r_resp)
     return;
@@ -758,24 +733,7 @@ void account_init(AccountState *state, ConfigState *cstate) {
   state->selected_account = 0;
   state->scroll_offset = 0;
 
-  FILE *f = fopen(state->accounts_file, "r");
-  if (!f)
-    return; // 没有账户文件 → 空列表
-
-  fseek(f, 0, SEEK_END);
-  long sz = ftell(f);
-  fseek(f, 0, SEEK_SET);
-  char *data = malloc(sz + 1);
-  if (!data) {
-    fclose(f);
-    return;
-  }
-  fread(data, 1, sz, f);
-  data[sz] = '\0';
-  fclose(f);
-
-  cJSON *arr = cJSON_Parse(data);
-  free(data);
+  cJSON *arr = json_read_file(state->accounts_file);
   if (!arr || !cJSON_IsArray(arr)) {
     cJSON_Delete(arr);
     return;
@@ -844,21 +802,8 @@ void account_write(AccountState *state) {
     cJSON_AddBoolToObject(obj, "selected", a->selected ? 1 : 0);
     cJSON_AddItemToArray(arr, obj);
   }
-  char *json = cJSON_Print(arr);
-  // 确保 ~/.tmcl/ 目录存在
-  char dir[1100];
-  snprintf(dir, sizeof(dir), "%s", state->accounts_file);
-  char *slash = strrchr(dir, '/');
-  if (slash) {
-    *slash = '\0';
-    mkdir(dir, 0755);
-  }
-  FILE *f = fopen(state->accounts_file, "w");
-  if (f) {
-    fputs(json, f);
-    fclose(f);
-  }
-  free(json);
+  ensure_parent_dir(state->accounts_file);
+  json_write_file(state->accounts_file, arr);
   cJSON_Delete(arr);
 }
 
@@ -1171,7 +1116,7 @@ static void new_account_popup(AccountState *state) {
 }
 
 //--- 没有正版错误弹窗---
-void no_microsoft() {
+void no_microsoft(void) {
   clear();
   mvprintw(3, 3, "Please login to microsoft account first.");
   mvprintw(4, 3, "Press any key to go back");

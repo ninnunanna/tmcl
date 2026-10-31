@@ -1,5 +1,7 @@
 #include "new_mod.h"
 #include "../config/config.h"
+#include "common/http.h"
+#include "common/json.h"
 #include "mod.h"
 #include "mod_version_page.h"
 #include <cjson/cJSON.h>
@@ -12,56 +14,11 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-// 来自 version.h 的颜色映射
-extern int modloader_color(const char *modloader, int selected);
 void action_version(NewModState *state, cJSON **mod_search_result);
 void action_search(NewModState *state, cJSON **mod_search_result);
 void action_install(NewModState *state);
 void action_modloader(NewModState *state, cJSON **mod_search_result);
 void action_source(NewModState *state, cJSON **mod_search_result);
-
-// ==== 读取整个文件内容到字符串（调用者需 free 返回的指针）====
-char *read_file_content(const char *filepath) {
-  FILE *fp = fopen(filepath, "rb");
-  if (!fp)
-    return NULL;
-
-  // 获取文件大小
-  fseek(fp, 0, SEEK_END);
-  long fsize = ftell(fp);
-  fseek(fp, 0, SEEK_SET);
-
-  // 分配内存（+1 给 '\0'）
-  char *content = (char *)malloc(fsize + 1);
-  if (!content) {
-    fclose(fp);
-    return NULL;
-  }
-
-  // 读入全部数据
-  fread(content, 1, fsize, fp);
-  content[fsize] = '\0'; // 确保字符串结尾
-  fclose(fp);
-
-  return content;
-}
-
-cJSON *parse_json(char *file_path) {
-  // 读取 JSON 文件
-  char *json_str = read_file_content(file_path);
-  if (!json_str) {
-    free(json_str); // 原始字符串不再需要
-    return NULL;
-  }
-  // 解析 JSON
-  cJSON *root = cJSON_Parse(json_str);
-  free(json_str); // 原始字符串不再需要
-  if (!root) {
-    cJSON_Delete(root);
-    return NULL;
-  }
-  return root;
-}
 
 // ====== 初始化模组列表 =======
 void new_mod_init(NewModState *state, ModState *ModState, char *mod_source) {
@@ -171,7 +128,7 @@ void new_mod_page(NewModState *state, ConfigState *ConfigState) {
     cache_file = "/tmp/tmcl_cf_mod_search_result.json";
     src = SOURCE_CURSEFORGE;
   }
-  cJSON *cached = parse_json(cache_file);
+  cJSON *cached = json_read_file(cache_file);
   if (cached) {
     state->count = mod_api_parse_search(cached, src, &state->search_results);
     cJSON_Delete(cached);
@@ -266,27 +223,45 @@ bool mod_search_dld_json(NewModState *state) {
   mvprintw(row - 3, 0, "loading ......");
   refresh();
 
-  char cmd[2048];
+  char url[8192];
+  char api_header[256];
+  const char *headers[1] = {0};
+  int header_count = 0;
+  const char *dest = NULL;
+  HttpOpts opts = {0};
+  opts.max_time_sec = 20;
+  opts.no_follow_redirects = 1;
+
   if (strcmp(state->source, "Modrinth") == 0) {
     // 只有 mc_version 非空才加 versions facet
     char mr_facets[512];
     if (state->mc_version[0])
-      snprintf(mr_facets, sizeof(mr_facets), "[[\"versions:%s\"],[\"categories:%s\"]]",
-               state->mc_version, state->modloader);
+      snprintf(mr_facets, sizeof(mr_facets),
+               "[[\"versions:%s\"],[\"categories:%s\"]]", state->mc_version,
+               state->modloader);
     else
       snprintf(mr_facets, sizeof(mr_facets), "[[\"categories:%s\"]]",
                state->modloader);
 
-    snprintf(
-        cmd, sizeof(cmd),
-        "curl -s -m 20 -o /tmp/tmcl_mr_mod_search_result.json "
-        "-G "
-        "--data-urlencode 'query=%s' "
-        "--data-urlencode 'project_type=mod' "
-        "--data-urlencode 'limit=100' "
-        "--data-urlencode 'facets=%s' "
-        "https://api.modrinth.com/v2/search",
-        state->search, mr_facets);
+    char *enc_query = http_url_encode(state->search);
+    char *enc_facets = http_url_encode(mr_facets);
+    if (!enc_query || !enc_facets) {
+      free(enc_query);
+      free(enc_facets);
+      clear();
+      mvprintw(3, 2, "FIELD to get json !!!");
+      mvprintw(4, 2, "You may check your network");
+      mvprintw(5, 2, "Press any key to continue");
+      getch();
+      return 1;
+    }
+    snprintf(url, sizeof(url),
+             "https://api.modrinth.com/v2/search?query=%s&project_type=mod&"
+             "limit=100&facets=%s",
+             enc_query, enc_facets);
+    free(enc_query);
+    free(enc_facets);
+    dest = "/tmp/tmcl_mr_mod_search_result.json";
   } else if (strcmp(state->source, "CurseForge") == 0) {
     // 构建 modLoaderType 参数
     char loader_param[32] = "";
@@ -301,21 +276,26 @@ bool mod_search_dld_json(NewModState *state) {
       snprintf(gameVer_param, sizeof(gameVer_param), "&gameVersion=%s",
                state->mc_version);
 
-    snprintf(cmd, sizeof(cmd),
-             "curl -s -m 20 -o /tmp/tmcl_cf_mod_search_result.json "
-             "-H 'x-api-key: %s' "
-             "\"https://api.curseforge.com/v1/mods/search?"
+    snprintf(api_header, sizeof(api_header), "x-api-key: %s",
+             CURSEFORGE_API_KEY);
+    headers[header_count++] = api_header;
+    snprintf(url, sizeof(url),
+             "https://api.curseforge.com/v1/mods/search?"
              "gameId=432&classId=6&sortField=2&sortOrder=desc"
              "&searchFilter=%s"
              "%s"
-             "%s\"",
-             CURSEFORGE_API_KEY,
-             state->search[0] ? state->search : "",
-             gameVer_param,
+             "%s",
+             state->search[0] ? state->search : "", gameVer_param,
              loader_param);
+    dest = "/tmp/tmcl_cf_mod_search_result.json";
   }
 
-  if (system(cmd) != 0) {
+  if (!dest)
+    return 1;
+
+  opts.headers = headers;
+  opts.header_count = header_count;
+  if (http_download_file(url, dest, &opts) != HTTP_OK) {
     clear();
     mvprintw(3, 2, "FIELD to get json !!!");
     mvprintw(4, 2, "You may check your network");
@@ -337,24 +317,30 @@ void action_install(NewModState *state) {
   refresh();
 
   // ----- 统一下载详情 JSON -----
-  char cmd[2048];
+  char url[2048];
+  char api_header[256];
+  const char *headers[1] = {0};
+  int header_count = 0;
+  HttpOpts opts = {0};
+  opts.max_time_sec = 20;
+  opts.no_follow_redirects = 1;
   char *get_tmp;
   if (strcmp(state->source, "Modrinth") == 0) {
-    snprintf(cmd, sizeof(cmd),
-             "curl -s -m 20 -o /tmp/tmcl_mod_get_result.json "
-             "https://api.modrinth.com/v2/project/%s",
+    snprintf(url, sizeof(url), "https://api.modrinth.com/v2/project/%s",
              state->mod_id);
     get_tmp = "/tmp/tmcl_mod_get_result.json";
   } else { // CurseForge
-    snprintf(cmd, sizeof(cmd),
-             "curl -s -m 20 -o /tmp/tmcl_cf_mod_get_result.json "
-             "-H 'x-api-key: %s' "
-             "\"https://api.curseforge.com/v1/mods/%s\"",
-             CURSEFORGE_API_KEY, state->mod_id);
+    snprintf(api_header, sizeof(api_header), "x-api-key: %s",
+             CURSEFORGE_API_KEY);
+    headers[header_count++] = api_header;
+    snprintf(url, sizeof(url), "https://api.curseforge.com/v1/mods/%s",
+             state->mod_id);
     get_tmp = "/tmp/tmcl_cf_mod_get_result.json";
   }
+  opts.headers = headers;
+  opts.header_count = header_count;
 
-  if (system(cmd) != 0) {
+  if (http_download_file(url, get_tmp, &opts) != HTTP_OK) {
     clear();
     mvprintw(3, 2, "FIELD !!!");
     mvprintw(4, 2, "Press any key to continue");
@@ -363,7 +349,7 @@ void action_install(NewModState *state) {
   }
 
   // ----- 统一解析 -----
-  cJSON *get_root = parse_json(get_tmp);
+  cJSON *get_root = json_read_file(get_tmp);
   if (!get_root)
     return;
 
@@ -374,13 +360,12 @@ void action_install(NewModState *state) {
 
   // CurseForge: /v1/mods/{id} 不返回 description，需要单独获取
   if (src == SOURCE_CURSEFORGE) {
-    snprintf(cmd, sizeof(cmd),
-             "curl -s -m 20 -o /tmp/tmcl_cf_mod_desc.json "
-             "-H 'x-api-key: %s' "
-             "\"https://api.curseforge.com/v1/mods/%s/description\"",
-             CURSEFORGE_API_KEY, state->mod_id);
-    if (system(cmd) == 0) {
-      cJSON *desc_root = parse_json("/tmp/tmcl_cf_mod_desc.json");
+    snprintf(url, sizeof(url),
+             "https://api.curseforge.com/v1/mods/%s/description",
+             state->mod_id);
+    if (http_download_file(url, "/tmp/tmcl_cf_mod_desc.json", &opts) ==
+        HTTP_OK) {
+      cJSON *desc_root = json_read_file("/tmp/tmcl_cf_mod_desc.json");
       if (desc_root) {
         cJSON *desc_data = cJSON_GetObjectItem(desc_root, "data");
         if (cJSON_IsString(desc_data)) {
@@ -395,13 +380,12 @@ void action_install(NewModState *state) {
     }
 
     // 从 files 端点提取 mod loader（latestFiles[0].gameVersions 不总是包含 loader）
-    snprintf(cmd, sizeof(cmd),
-             "curl -s -m 20 -o /tmp/tmcl_cf_mod_files.json "
-             "-H 'x-api-key: %s' "
-             "\"https://api.curseforge.com/v1/mods/%s/files?pageSize=10\"",
-             CURSEFORGE_API_KEY, state->mod_id);
-    if (system(cmd) == 0) {
-      cJSON *files_root = parse_json("/tmp/tmcl_cf_mod_files.json");
+    snprintf(url, sizeof(url),
+             "https://api.curseforge.com/v1/mods/%s/files?pageSize=10",
+             state->mod_id);
+    if (http_download_file(url, "/tmp/tmcl_cf_mod_files.json", &opts) ==
+        HTTP_OK) {
+      cJSON *files_root = json_read_file("/tmp/tmcl_cf_mod_files.json");
       if (files_root) {
         cJSON *files_data = cJSON_GetObjectItem(files_root, "data");
         if (cJSON_IsArray(files_data)) {
@@ -510,7 +494,7 @@ void action_search(NewModState *state, cJSON **mod_search_result) {
     src = SOURCE_CURSEFORGE;
   }
 
-  cJSON *root = parse_json(tmp_file);
+  cJSON *root = json_read_file(tmp_file);
   if (!root)
     return;
 
@@ -568,7 +552,7 @@ void action_version(NewModState *state, cJSON **mod_search_result) {
       tmp_file = "/tmp/tmcl_cf_mod_search_result.json";
       src = SOURCE_CURSEFORGE;
     }
-    cJSON *root = parse_json(tmp_file);
+    cJSON *root = json_read_file(tmp_file);
     if (root) {
       state->count = mod_api_parse_search(root, src, &state->search_results);
       cJSON_Delete(root);
@@ -643,7 +627,7 @@ void action_modloader(NewModState *state, cJSON **mod_search_result) {
           tmp_file = "/tmp/tmcl_cf_mod_search_result.json";
           src = SOURCE_CURSEFORGE;
         }
-        cJSON *root = parse_json(tmp_file);
+        cJSON *root = json_read_file(tmp_file);
         if (root) {
           state->count = mod_api_parse_search(root, src, &state->search_results);
           cJSON_Delete(root);
@@ -677,7 +661,7 @@ void action_source(NewModState *state, cJSON **mod_search_result) {
     snprintf(state->source, sizeof(state->source), "CurseForge");
     // 用 CurseForge 源重新搜索
     if (state->search[0] != '\0' && mod_search_dld_json(state) == 0) {
-      cJSON *root = parse_json("/tmp/tmcl_cf_mod_search_result.json");
+      cJSON *root = json_read_file("/tmp/tmcl_cf_mod_search_result.json");
       if (root) {
         state->count = mod_api_parse_search(root, SOURCE_CURSEFORGE,
                                             &state->search_results);
@@ -689,7 +673,7 @@ void action_source(NewModState *state, cJSON **mod_search_result) {
   else if (strcmp(state->source, "CurseForge") == 0) {
     snprintf(state->source, sizeof(state->source), "Modrinth");
     if (state->search[0] != '\0' && mod_search_dld_json(state) == 0) {
-      cJSON *root = parse_json("/tmp/tmcl_mr_mod_search_result.json");
+      cJSON *root = json_read_file("/tmp/tmcl_mr_mod_search_result.json");
       if (root) {
         state->count = mod_api_parse_search(root, SOURCE_MODRINTH,
                                             &state->search_results);

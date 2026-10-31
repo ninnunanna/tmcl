@@ -25,17 +25,29 @@ C + ncursesw 写的 TUI Minecraft Java 版启动器，GPLv3。
 sudo apt install gcc libncurses-dev libcjson-dev curl unzip
 ```
 
-→ 加网络功能时**不要**引入 libcurl，沿用现有两种写法：`account.c` 的 `curl_fetch()`（popen 读响应体），或 `new_mod.c` 的 `curl -o /tmp/...json` 落盘后再 `cJSON_Parse`。
+→ 加网络功能时**不要**引入 libcurl，统一走 `src/common/http.h`：`http_get_memory()` / `http_post_memory()` 读响应体，`http_download_file()` 落盘；JSON 文件读写用 `src/common/json.h` 的 `json_read_file()` / `json_write_file()`。
 
 ## 目录结构
 
 ```
 src/
 ├── main.c              # 入口：ncurses 初始化、4 页导航与大循环
+├── common/
+│   ├── http.c,h        # 公共 HTTP：fork/exec curl、内存响应/文件下载、取消
+│   ├── json.c,h        # JSON 文件读写（json_read_file / json_write_file）
+│   └── file.c,h        # 文件读取与父目录创建
 ├── home/home.c,h       # Home 页：固定版本 / 最近游玩快速启动
 ├── version/
 │   ├── version.c,h     # 版本扫描、列表、启动、版本配置子页、check&complete、rename/delete
-│   └── install.c,h     # 安装页：manifest 拉取、多线程下载、Forge/NeoForge 安装
+│   ├── install.c,h     # 安装页入口与流程协调
+│   ├── install_internal.h # 安装模块内部声明
+│   ├── install_ui.c    # 安装页选择器与 manifest 拉取
+│   ├── install_fetch.c # 并行下载、任务队列、assets 下载
+│   ├── install_vanilla.c # 原版 / Fabric 安装流程
+│   ├── forge_meta.c    # Forge / NeoForge / Fabric 元数据与版本选择
+│   ├── forge_common.c  # Forge 共享工具、installer/profile、processor
+│   ├── forge_legacy.c  # 旧版 Forge（1.7.10–1.12.2）
+│   └── forge_modern.c  # 现代 Forge / NeoForge
 ├── config/config.c,h   # Config 页：全局配置 + Java 路径选择器
 ├── account/account.c,h # Account 页：Microsoft / 离线 / LittleSkin / 自定义 Yggdrasil
 ├── mod/
@@ -43,11 +55,10 @@ src/
 │   ├── mod_api.c,h     # 纯解析层：Modrinth / CurseForge JSON → 结构体（无 IO）
 │   ├── new_mod.c,h     # 搜索页 + 模组详情 + 下载
 │   └── mod_version_page.c,h # 模组版本筛选与下载
-└── job/job.c,h         # 空占位，**未编入 Makefile**，不要参考也不要用
 build/                  # .o 产物，目录结构与 src/ 对应
 ```
 
-每个模块一对 `.h`/`.c`；页面状态由各自的 `*State` 结构体持有（`ConfigState`、`VersionState`、`AccountState`、`ModState`…），由 `main.c` 创建并逐层传参。
+页面状态由各自的 `*State` 结构体持有（`ConfigState`、`VersionState`、`AccountState`、`ModState`…），由 `main.c` 创建并逐层传参；网络/JSON 文件读写统一走 `src/common/`，安装模块内部按职责拆成多个 `.c`。
 
 
 ## 数据文件
@@ -137,7 +148,9 @@ Memory 输入还会校验：`auto`（大小写不敏感，统一存成小写 `"a
 
 `args[300]` 与 `tofree[300]` 是硬上限：新增参数必须同时登记进 `tofree`，否则泄漏；接近上限处要判 `ac < 300 - n`。
 
-### 安装（`install.c`）
+### 安装（`src/version/install*.c` / `forge_*.c`）
+
+`install.c` 只保留 `install_page` 入口与流程协调；选择器/`fetch_versions` 在 `install_ui.c`，并行下载与 assets 在 `install_fetch.c`，原版/Fabric 在 `install_vanilla.c`，Forge/NeoForge 元数据在 `forge_meta.c`，共享工具/processor 在 `forge_common.c`，两条 Forge 主流程在 `forge_legacy.c` / `forge_modern.c`。
 
 安装页选 type/version/modloader/name（modloader 只有 vanilla/fabric/forge/neoforge）→ `do_install`：线程数取 `lib_threads`/`ast_threads`（<1 时**都回退 96**）→ 下版本 JSON → Fabric/Forge/NeoForge 合并成**自包含 JSON**（去掉 `inheritsFrom`，按 groupId:artifactId 去重，加载器版优先）→ 任务队列（client.jar、libraries、asset index）→ `dl_parallel` → 失败重试最多 `MAX_RETRIES=2` 轮 → assets 按哈希前两字符分目录从 `resources.download.minecraft.net` 拉（已存在则跳过）→ JAR 校验（PK 头 + ZIP END 头，坏则删）。
 
@@ -156,7 +169,7 @@ SIGINT 取消靠全局 `g_cancel`，每 100 ms 轮询，kill 当前 curl/子进�
 ### 模组
 
 - `mod.c`：扫 `<mods_dir>/*.jar` 与 `*.jar.disabled`；启用/禁用 = rename 加/去 `.disabled`；删除 = `remove()`。`mods_dir` 由 `isolate` 决定。
-- `new_mod.c`：`popen` 调 curl 把响应写到 `/tmp`，再交 `mod_api.c` 的 `mod_api_parse_search/detail/versions` 解析（该文件是纯解析层，不联网）。CurseForge 要 API key（内嵌在 `mod_api.h`）。
+- `new_mod.c` / `mod_version_page.c`：通过 `src/common/http.h` 把 API 响应下载到 `/tmp`，再用 `json_read_file()` 解析后交 `mod_api.c` 的 `mod_api_parse_search/detail/versions`（该文件是纯解析层，不联网）。CurseForge 要 API key（内嵌在 `mod_api.h`）。
 - 下载完成后写进 mods 目录，返回 mod 页会重新扫描。
 
 ### 账户
@@ -197,13 +210,12 @@ void xxx_page(int ch, int *middlep, XxxState *state) {
 
 ## 已知缺口（动手前先看）
 
-- **`download_cource` 的 BMCLAPI 没接线**：只有配置项 UI 和 install.c 里一句 TODO 注释，所有下载 URL 硬编码官方源。
+- **`download_cource` 的 BMCLAPI 没接线**：只有配置项 UI 和 `forge_modern.c` 里一段 TODO 注释，所有下载 URL 硬编码官方源。
 - **quilt 不可达**：`modloader_color` 有 quilt 配色，但安装器与 `init_versions` 都不认 quilt，它只作为模组筛选器存在。
 - **`[p]in` 只能设置不能取消**：`pin_version` 直接写 `items[9]`，没有切换逻辑。
 - `config.c` 里 `game_dir` 输入后调的是 `remove_trailing_slash("input")`（字面量），应传变量 `input`。
 - `config.c` 把 `h`/`l`/Enter 的 `case` 标签嵌在 `r` 分支的 `if` 体内（能跑，改这段时别被绕进去）。
 - `version.c` 的 `mod()` 在索引非法时会 `system()` 写 `/tmp/mod_idx`（调试残留）。
-- `src/job/` 未编入 Makefile；`main.c` 只 include 了它的头文件。
 - **无 i18n**：所有界面文案是英文硬编码在 C 字符串里，注释才是中文；本地化（中文本地化）在 `devlog/TODO.md` 待排期。
 - 版本级 `memory` 的 UI 已校验（512–32768 / `auto` / `global`），但 `begin_version` 仍用 `atoi()` 读 JSON：手改成 `abc` 会得到 `-Xmx0m`。全局 `memory` 只有 `strtol` 纯数字校验，没有上下限。
 

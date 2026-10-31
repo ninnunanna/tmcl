@@ -10,7 +10,8 @@ SOURCES := $(wildcard src/*.c) \
            $(wildcard src/account/*.c) \
            $(wildcard src/config/*.c) \
            $(wildcard src/version/*.c) \
-           $(wildcard src/mod/*.c)
+           $(wildcard src/mod/*.c) \
+           $(wildcard src/common/*.c)
 
 # 生成对应的目标文件路径
 OBJS := $(patsubst src/%,build/%,$(SOURCES:.c=.o))

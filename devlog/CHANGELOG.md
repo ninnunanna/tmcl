@@ -1,5 +1,26 @@
 # TMCL 开发日志
 
+## 2026-10-31 — 安装模块拆分 + 公共 HTTP/JSON 层
+
+### 重构
+- ✅ `src/version/install.c` 3375 行拆成 8 个文件：`install.c`（入口）/`install_ui.c`/`install_fetch.c`/`install_vanilla.c`/`forge_meta.c`/`forge_common.c`/`forge_legacy.c`/`forge_modern.c` + `install_internal.h`，最大文件 654 行
+- ✅ 合并三份 assets 下载循环、两份 `install_profile` 解包、两份 Forge 安装器下载；assets 线程统一用 `ast_threads`
+- ✅ 新增 `src/common/{http,json,file}.{c,h}`：31 处 curl 统一走 `http_get_memory`/`http_post_memory`/`http_download_file`，4 套 JSON 读文件与 7 处写盘统一走 `json_read_file`/`json_write_file`；fork/exec argv 不经过 shell
+- ✅ account / config / version / mod 全部迁移；删除手写 `curl_fetch`、`parse_json`、`read_file_content`、三处 `modloader_color` extern、重复的 `new_mod_page` 声明；删除空 `src/job/`
+- ✅ `AGENTS.md` 同步目录结构、网络层指引、安装/模组章节
+
+### 修复
+- ✅ `config_write` 在 `fopen` 失败后仍 `fputs` 已释放字符串的崩溃；改 `json_write_file` 返回 -1
+- ✅ 2025 重发的 legacy 1.12.2 installer `install_profile.json` 只有 `"json":"/version.json"`：新增 version.json fallback 与 `vi_owned` 清理
+- ✅ `build_lib_task` 在 `downloads.artifact.url` 为空时回退到 Maven 坐标；legacy Forge universal jar 补 maven 仓库 URL
+
+### 验证
+- ✅ `make clean && make` 0 warning
+- ✅ vanilla 26.3 / Fabric 0.20.1 / Forge 1.20.1-47.4.28 / legacy Forge 1.12.2-14.23.5.2864 安装完成；SIGINT 取消后主循环恢复
+- ✅ check & complete 5213/5213；版本配置 Memory 写入/重启读回；fake java 启动参数含 `-Xmx1024m` 与 mainClass
+- ✅ 配置删除/损坏/只读；离线账户 + 自定义 Yggdrasil mock；模组搜索/版本/安装
+- ⬜ Microsoft 真实账号登录需手动验证
+
 ## 2026-10-31 — 版本配置三个子页顶部显示版本信息
 
 ### 改进

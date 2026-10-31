@@ -2,7 +2,6 @@
 #include "account/account.h"
 #include "config/config.h"
 #include "home/home.h"
-#include "job/job.h"
 #include "version/version.h"
 #include <locale.h>
 #include <ncurses.h>

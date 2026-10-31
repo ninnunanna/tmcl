@@ -1,4 +1,6 @@
 #include "mod_version_page.h"
+#include "common/http.h"
+#include "common/json.h"
 #include "new_mod.h"
 #include <cjson/cJSON.h>
 #include <dirent.h>
@@ -9,9 +11,6 @@
 #include <strings.h>
 #include <sys/stat.h>
 #include <unistd.h>
-
-extern cJSON *parse_json(char *filepath);
-extern int modloader_color(const char *modloader, int selected);
 
 // ========== 初始化（下载 + 解析 + 过滤）==========
 bool mod_version_init(ModVersionState *state, NewModState *NewModState) {
@@ -34,11 +33,17 @@ bool mod_version_init(ModVersionState *state, NewModState *NewModState) {
   refresh();
 
   // ----- 下载 JSON -----
-  char cmd[2048];
-  char *tmp_file;
+  char url[2048];
+  char api_header[256];
+  const char *headers[1] = {0};
+  int header_count = 0;
+  const char *tmp_file;
+  HttpOpts opts = {0};
+  opts.max_time_sec = 20;
+  opts.no_follow_redirects = 1;
+
   if (strcmp(NewModState->source, "Modrinth") == 0) {
-    snprintf(cmd, sizeof(cmd),
-             "curl -s -m 20 -o /tmp/tmcl_mod_version.json "
+    snprintf(url, sizeof(url),
              "https://api.modrinth.com/v2/project/%s/version",
              NewModState->mod_id);
     tmp_file = "/tmp/tmcl_mod_version.json";
@@ -54,17 +59,19 @@ bool mod_version_init(ModVersionState *state, NewModState *NewModState) {
     if (lt > 0)
       snprintf(loader_param, sizeof(loader_param), "%smodLoaderType=%d",
                gameVer_param[0] ? "&" : "", lt);
-    snprintf(cmd, sizeof(cmd),
-             "curl -s -m 20 -o /tmp/tmcl_cf_mod_version.json "
-             "-H 'x-api-key: %s' "
-             "\"https://api.curseforge.com/v1/mods/%s/files?"
-             "%s%s\"",
-             CURSEFORGE_API_KEY, NewModState->mod_id,
-             gameVer_param, loader_param);
+    snprintf(api_header, sizeof(api_header), "x-api-key: %s",
+             CURSEFORGE_API_KEY);
+    headers[header_count++] = api_header;
+    snprintf(url, sizeof(url),
+             "https://api.curseforge.com/v1/mods/%s/files?"
+             "%s%s",
+             NewModState->mod_id, gameVer_param, loader_param);
     tmp_file = "/tmp/tmcl_cf_mod_version.json";
   }
+  opts.headers = headers;
+  opts.header_count = header_count;
 
-  if (system(cmd) != 0) {
+  if (http_download_file(url, tmp_file, &opts) != HTTP_OK) {
     clear();
     printw("FIELD to download !!!");
     printw("Press any key to continue");
@@ -73,7 +80,7 @@ bool mod_version_init(ModVersionState *state, NewModState *NewModState) {
   }
 
   // ----- 统一解析（含过滤）-----
-  state->mod_version_root = parse_json(tmp_file);
+  state->mod_version_root = json_read_file(tmp_file);
   if (!state->mod_version_root) {
     clear();
     printw("FIELD to parse json file !!!");
@@ -194,16 +201,16 @@ void rander_mod_version(ModVersionState *state, NewModState *NewModState) {
 
 void aaction_install(ModVersionState *state) {
   ModVersion *mv = &state->versions[state->selected];
-  char cmd[4096];  // dest(1279) + download_url(1023) + 命令字面量
   char dest[1280]; // mods_dir(1023) + "/" + filename(255) + NUL = 1280
   snprintf(dest, sizeof(dest), "%s/%s", state->mods_dir, mv->filename);
 
-  snprintf(cmd, sizeof(cmd), "curl -# -L -m 60 -o \"%s\" \"%s\"",
-           dest, mv->download_url);
+  HttpOpts opts = {0};
+  opts.max_time_sec = 60;
+  opts.progress_bar = 1;
   endwin();
   // 执行下载
   printf("\n");
-  if (system(cmd) != 0) {
+  if (http_download_file(mv->download_url, dest, &opts) != HTTP_OK) {
     // 处理下载失败
     printf("\nFIELD ! you may check your network.");
   } else {

@@ -11,9 +11,6 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-// 来自 version.h 的颜色映射
-extern int modloader_color(const char *modloader, int selected);
-
 // ---- 初始化模组列表 ----
 void mod_init(ModState *state, VersionState *VersionState) {
   memset(state, 0, sizeof(*state));
