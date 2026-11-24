@@ -1,5 +1,39 @@
 # TMCL 开发日志
 
+## 2026-11-24 — Yggdrasil 角色绑定（LittleSkin 未绑定令牌）
+
+分支 `fix/littleskin-profile-binding`。
+
+### 问题
+- LittleSkin 现在签发 Yggdrasil Connect 令牌（JWT，`iss` 为 `Yggdrasil Connect`），
+  authenticate 返回的令牌 `selectedProfile` 为 `null`，即**没有绑定角色**
+- 未绑定的令牌 `/authserver/validate` 返回 403，和「令牌失效」无法区分
+- `/authserver/refresh` 不带 `selectedProfile` 返回 400
+  「访问令牌未绑定角色，请在刷新时指定角色」；带上角色又必须是 `{"id","name"}`
+  对象（经典 Yggdrasil 接受字符串 id，两种实现不一致）
+- 于是重新登录 LittleSkin 账户后启动仍然打印
+  `Account: could not refresh token for ninnu; re-login in the Account page ...`
+- 即使不打印警告，未绑定的令牌也过不了 sessionserver join，联机同样失败
+
+### 修复
+- ✅ `ygg_login()` 选好角色后补一次 refresh 绑定角色；只在服务端绑定态与所选角色
+  不一致时绑定
+- ✅ `ygg_refresh_token()` 改用 `ygg_refresh_req()` 依次尝试三种形式：
+  不带 `selectedProfile` → 对象 → 字符串 id；401/403（令牌被拒）与网络失败不再换形式
+- ✅ 改绑失败但服务端已绑了别的角色时，采用服务端那个角色，避免 `accounts.json`
+  里的 uuid 与令牌不一致
+- ✅ 新增 `ygg_take_token()` 统一取令牌（含超长检查，不再静默截断）
+
+### 验证
+- ✅ 假 Yggdrasil 服务端新增 `@unbound` 模式（复刻 LittleSkin：authenticate 返回
+  `selectedProfile: null`、未绑定令牌 validate 403、refresh 必须用对象指定角色），
+  `/tmp/ygg_test.c` 24 项断言全过（新增 7 项覆盖绑定与回退）
+- ✅ 真实 LittleSkin 账号实测：未绑定令牌 `refresh` 带 `{"id","name"}` 返回 200，
+  新令牌 `validate` 返回 204；随后 `accounts.json` 里的 ninnu 账户刷新返回 1
+- ✅ `make clean && make` 0 warning
+- ⬜ 用户重新登录一次 LittleSkin 账户后启动，确认不再打印刷新警告
+
+
 ## 2026-11-24 — Yggdrasil clientToken 持久化（LittleSkin 刷新）
 
 分支 `fix/ygg-client-token`。

@@ -48,6 +48,24 @@ authenticate 时用的那个 clientToken，所以：
 只能重新登录。现在没有 `client_token` 字段的老账户会明确返回「需要重新登录」，
 不再静默带失效 token 启动。
 
+### 角色绑定（LittleSkin / Yggdrasil Connect）
+
+authenticate 返回的令牌不一定绑定了角色。LittleSkin 现在签发的是 Yggdrasil Connect
+令牌（JWT，`iss` 为 `Yggdrasil Connect`），`selectedProfile` 可能为 `null`：
+
+- 未绑定角色的令牌 `validate` 返回 403，看起来和「令牌失效」一模一样
+- `refresh` 不带 `selectedProfile` → 400 `IllegalArgumentException`
+  「访问令牌未绑定角色，请在刷新时指定角色」
+- 指定角色时 LittleSkin 要求 `selectedProfile` 是对象 `{"id","name"}`，
+  经典 Yggdrasil 则接受字符串 id
+
+所以 `ygg_login()` 选好角色后会补一次 refresh 把令牌绑到该角色；
+`ygg_refresh_token()` 依次尝试三种形式：不带 `selectedProfile` → 对象 → 字符串 id。
+401/403（令牌本身被拒）与网络失败不再换形式，直接收工。
+
+若令牌已经被服务端绑到别的角色、又改绑不了，登录会改用服务端那个角色，避免
+`accounts.json` 里的 uuid 和令牌对不上（sessionserver 会因此拒绝联机）。
+
 ### Token 刷新（启动前）
 
 `begin_version()` → `account_refresh_token()`，返回值：
@@ -58,8 +76,8 @@ authenticate 时用的那个 clientToken，所以：
 | 0 | 服务端明确拒绝，token 已失效 | 打印 `Account: could not refresh token for <名字>; re-login in the Account page if multiplayer auth fails.` 后继续启动（离线模式仍可进游戏） |
 
 网络层失败（状态码 0，DNS/超时/连不上）不判失效，返回 1 且不打印警告，避免误报。
-Yggdrasil 刷新成功后新旧 token 都写回 `accounts.json`（旧实现只改内存，下次启动
-还得再刷一次）。
+Yggdrasil 刷新成功后把新的 `access_token` 与 `client_token` 都写回 `accounts.json`
+（旧实现只改内存，下次启动还得再刷一次）。
 
 ## UUID v3 生成 (离线账户)
 
@@ -117,7 +135,9 @@ entitlements 仍显示拥有 Java 版（`source: PURCHASE`）。官方启动器�
 ### LittleSkin
 1. 用户输入邮箱 + 密码
 2. 生成 clientToken → POST /authserver/authenticate → access_token + clientToken + profiles
-3. 用户选择角色 → 存储 UUID + username + token + clientToken
+3. 用户选择角色（多个角色时弹出选择器）
+4. 令牌没有绑定角色时补一次 refresh（`selectedProfile` 对象），把角色绑上去
+5. 存储 UUID + username + token + clientToken
 
 请求体用 cJSON 构造，密码里的 `"`、`\` 等字符会被正确转义（手写 JSON 会在这种
 密码上直接拼出坏请求）。

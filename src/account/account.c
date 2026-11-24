@@ -14,6 +14,12 @@
 
 // ------函数声明------
 void no_microsoft(void);
+// Yggdrasil 刷新/选角色（定义在文件后半部分，登录流程里也要用）
+static cJSON *ygg_refresh_req(const char *server, const char *access_token,
+                              const char *client_token, const char *uuid,
+                              const char *name, int mode, int *status_out);
+static int ygg_take_token(cJSON *j, char *token_out, size_t token_sz,
+                          char *client_token_out, size_t ct_sz);
 
 /* ── Microsoft OAuth constants ── */
 #define MICROSOFT_CLIENT_ID "00000000402b5328"
@@ -500,11 +506,53 @@ static int ygg_login(const char *server, const char *email,
     return 0;
   }
 
+  // 令牌可能没有绑定到选中的角色：LittleSkin 的 Yggdrasil Connect 令牌在
+  // authenticate 里返回 selectedProfile: null。未绑定角色的令牌过不了
+  // validate、也进不了服务器，这里补一次带 selectedProfile 的 refresh。
+  cJSON *sp = cJSON_GetObjectItem(j, "selectedProfile");
+  int bound = 0;
+  if (sp && cJSON_IsObject(sp)) {
+    cJSON *sid = cJSON_GetObjectItem(sp, "id");
+    bound = sid && cJSON_IsString(sid) && strcmp(sid->valuestring, uuid) == 0;
+  }
+  char bound_token[2048] = {0};
+  const char *final_token = at->valuestring;
+  if (!bound) {
+    for (int mode = 1; mode <= 2 && !bound_token[0]; mode++) {
+      int st = 0;
+      cJSON *rj = ygg_refresh_req(server, at->valuestring, client_token, uuid,
+                                  name, mode, &st);
+      if (!rj) {
+        if (st == 0)
+          break; // 网络不通，换 selectedProfile 的形式也没用
+        continue;
+      }
+      ygg_take_token(rj, bound_token, sizeof(bound_token), client_token,
+                     sizeof(client_token));
+      cJSON_Delete(rj);
+      if (!bound_token[0] && (st == 401 || st == 403))
+        break; // 令牌本身被拒
+    }
+    if (bound_token[0])
+      final_token = bound_token;
+  }
+  // 绑定失败、但服务端已经绑了别的角色：跟着服务端走，否则 uuid 和令牌对不上，
+  // 联机会被 sessionserver 拒绝
+  if (sp && cJSON_IsObject(sp) && !bound_token[0]) {
+    cJSON *sid = cJSON_GetObjectItem(sp, "id");
+    cJSON *snm = cJSON_GetObjectItem(sp, "name");
+    if (sid && cJSON_IsString(sid) && sid->valuestring[0]) {
+      uuid = sid->valuestring;
+      if (snm && cJSON_IsString(snm) && snm->valuestring[0])
+        name = snm->valuestring;
+    }
+  }
+
   // 存不下就报错，不能静默截断（截断的 token 联机时必然 401）
-  if (strlen(at->valuestring) >= token_sz) {
+  if (strlen(final_token) >= token_sz) {
     if (err_out && err_sz)
       snprintf(err_out, err_sz, "Access token too long (%zu bytes).",
-               strlen(at->valuestring));
+               strlen(final_token));
     cJSON_Delete(j);
     return 0;
   }
@@ -513,14 +561,14 @@ static int ygg_login(const char *server, const char *email,
   uuid_out[uuid_sz - 1] = '\0';
   strncpy(name_out, name, name_sz - 1);
   name_out[name_sz - 1] = '\0';
-  strncpy(token_out, at->valuestring, token_sz - 1);
+  strncpy(token_out, final_token, token_sz - 1);
   token_out[token_sz - 1] = '\0';
 
-  // 优先用服务端回传的 clientToken（可能与请求值不同），没有再用手上的
+  // clientToken：绑定成功时用（可能被轮换的）本地值，否则用服务端回传值
   cJSON *ct = cJSON_GetObjectItem(j, "clientToken");
-  const char *ct_val =
-      (ct && cJSON_IsString(ct) && ct->valuestring[0]) ? ct->valuestring
-                                                       : client_token;
+  const char *ct_val = client_token;
+  if (!bound_token[0] && ct && cJSON_IsString(ct) && ct->valuestring[0])
+    ct_val = ct->valuestring;
   if (client_token_out && ct_sz > 0) {
     strncpy(client_token_out, ct_val, ct_sz - 1);
     client_token_out[ct_sz - 1] = '\0';
@@ -831,6 +879,67 @@ static int ms_refresh(const char *refresh_token, char *mc_token_out,
   return 1;
 }
 
+// 发一次 /authserver/refresh 请求。mode 决定 selectedProfile 的形式：
+//   0 = 不带（经典刷新）
+//   1 = {"id","name"} 对象（LittleSkin / Yggdrasil Connect 要求这种）
+//   2 = 字符串 id（经典 Yggdrasil 选角色）
+// 返回解析后的 JSON（调用者 cJSON_Delete），失败返回 NULL，HTTP 状态写进 status_out
+static cJSON *ygg_refresh_req(const char *server, const char *access_token,
+                              const char *client_token, const char *uuid,
+                              const char *name, int mode, int *status_out) {
+  cJSON *body = cJSON_CreateObject();
+  if (!body)
+    return NULL;
+  cJSON_AddStringToObject(body, "accessToken", access_token);
+  if (client_token && client_token[0])
+    cJSON_AddStringToObject(body, "clientToken", client_token);
+  if (uuid && uuid[0] && mode == 1) {
+    cJSON *sp = cJSON_AddObjectToObject(body, "selectedProfile");
+    if (sp) {
+      cJSON_AddStringToObject(sp, "id", uuid);
+      if (name && name[0])
+        cJSON_AddStringToObject(sp, "name", name);
+    }
+  } else if (uuid && uuid[0] && mode == 2) {
+    cJSON_AddStringToObject(body, "selectedProfile", uuid);
+  }
+  char *post = cJSON_PrintUnformatted(body);
+  cJSON_Delete(body);
+  if (!post)
+    return NULL;
+
+  char url[512];
+  snprintf(url, sizeof(url), "%s/authserver/refresh", server);
+  char *resp =
+      account_http_fetch(url, post, NULL, "application/json", status_out);
+  free(post);
+  if (!resp)
+    return NULL;
+  cJSON *j = cJSON_Parse(resp);
+  free(resp);
+  return j;
+}
+
+// 从 refresh 响应里取 accessToken（可能还有轮换后的 clientToken）
+// 返回 1 = 拿到令牌；0 = 响应里没有可用令牌
+static int ygg_take_token(cJSON *j, char *token_out, size_t token_sz,
+                          char *client_token_out, size_t ct_sz) {
+  if (!j)
+    return 0;
+  cJSON *at = cJSON_GetObjectItem(j, "accessToken");
+  if (!at || !cJSON_IsString(at) || !at->valuestring[0])
+    return 0;
+  // 存不下就报错，不静默截断
+  if (strlen(at->valuestring) >= token_sz)
+    return 0;
+  snprintf(token_out, token_sz, "%s", at->valuestring);
+  cJSON *ct = cJSON_GetObjectItem(j, "clientToken");
+  if (client_token_out && ct_sz > 0 && ct && cJSON_IsString(ct) &&
+      ct->valuestring[0] && strlen(ct->valuestring) < ct_sz)
+    snprintf(client_token_out, ct_sz, "%s", ct->valuestring);
+  return 1;
+}
+
 // 刷新 Yggdrasil token（启动前调用）。
 // 返回 1 = 仍然有效或已刷新；0 = 确定失效（需要重新登录）；-1 = 网络失败，状态未知
 static int ygg_refresh_token(AccountInfo *a) {
@@ -862,47 +971,36 @@ static int ygg_refresh_token(AccountInfo *a) {
   if (!a->client_token[0])
     return 0;
 
-  // Step 2: 刷新 token —— clientToken 必须是 authenticate 时那一个
-  cJSON *rbody = cJSON_CreateObject();
-  cJSON_AddStringToObject(rbody, "accessToken", a->access_token);
-  cJSON_AddStringToObject(rbody, "clientToken", a->client_token);
-  char *rp = cJSON_PrintUnformatted(rbody);
-  cJSON_Delete(rbody);
-  if (!rp)
-    return -1;
-
-  char refresh_url[512];
-  snprintf(refresh_url, sizeof(refresh_url), "%s/authserver/refresh",
-           a->auth_server);
-  int rstatus = 0;
-  char *r_resp =
-      account_http_fetch(refresh_url, rp, NULL, "application/json", &rstatus);
-  free(rp);
-  if (!r_resp)
-    return rstatus ? 0 : -1; // 有状态码 = 被服务端拒绝；0 = 网络失败
-
-  cJSON *j = cJSON_Parse(r_resp);
-  free(r_resp);
-  if (!j)
-    return 0;
-
-  int ok = 0;
-  cJSON *at = cJSON_GetObjectItem(j, "accessToken");
-  if (at && cJSON_IsString(at) && at->valuestring[0]) {
-    if (strlen(at->valuestring) >= sizeof(a->access_token)) {
-      cJSON_Delete(j);
-      return 0; // 存不下就报错，不静默截断
+  // Step 2: 刷新 token —— clientToken 必须是 authenticate 时那一个。
+  // 有的实现（LittleSkin 的 Yggdrasil Connect 令牌）会返回未绑定角色的令牌，
+  // 这种令牌不带 selectedProfile 刷新会被 400 拒绝，得逐个形式重试。
+  char new_token[sizeof(a->access_token)];
+  char new_ct[sizeof(a->client_token)];
+  int have = 0, network_fail = 0;
+  for (int mode = 0; mode <= 2 && !have; mode++) {
+    if (mode > 0 && (!a->uuid[0] || !a->username[0]))
+      break; // 不知道是哪个角色就没法指定
+    int st = 0;
+    cJSON *j = ygg_refresh_req(a->auth_server, a->access_token,
+                               a->client_token, a->uuid, a->username, mode, &st);
+    if (!j) {
+      if (st == 0) {
+        network_fail = 1; // 网络不通，换形式也没用
+        break;
+      }
+      continue;
     }
-    snprintf(a->access_token, sizeof(a->access_token), "%s", at->valuestring);
-    ok = 1;
+    have = ygg_take_token(j, new_token, sizeof(new_token), new_ct, sizeof(new_ct));
+    cJSON_Delete(j);
+    // 401/403 = 令牌本身被拒，指定角色也救不回来
+    if (!have && (st == 401 || st == 403))
+      break;
   }
-  // 服务端可能轮换 clientToken，跟着更新
-  cJSON *ct = cJSON_GetObjectItem(j, "clientToken");
-  if (ct && cJSON_IsString(ct) && ct->valuestring[0] &&
-      strlen(ct->valuestring) < sizeof(a->client_token))
-    snprintf(a->client_token, sizeof(a->client_token), "%s", ct->valuestring);
-  cJSON_Delete(j);
-  return ok;
+  if (!have)
+    return network_fail ? -1 : 0;
+  snprintf(a->access_token, sizeof(a->access_token), "%s", new_token);
+  snprintf(a->client_token, sizeof(a->client_token), "%s", new_ct);
+  return 1;
 }
 
 // ======================== 账户管理 ========================

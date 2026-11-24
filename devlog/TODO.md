@@ -20,6 +20,20 @@
       改成 2048 + `ms_full_login` 长度检查；`new_token` / `ls_token` / `yu_token` / `ms_mc_token`
       同步放大
 
+## Yggdrasil 角色绑定（2026-11-24，已实施）
+
+背景：LittleSkin 换成 Yggdrasil Connect 令牌后，authenticate 返回的令牌没有绑定
+角色 —— validate 403、refresh 400「请在刷新时指定角色」，重新登录也救不回来。
+分支 `fix/littleskin-profile-binding`。
+
+- [x] `ygg_refresh_req()`：refresh 请求体支持三种 `selectedProfile` 形式（不带 / 对象 / 字符串）
+- [x] `ygg_refresh_token()`：依次尝试，401/403 与网络失败提前收工
+- [x] `ygg_login()`：选好角色后补一次绑定；改绑失败则采用服务端已绑角色
+- [x] `ygg_take_token()`：统一取令牌并做超长检查
+- [x] 假服务端 `@unbound` 模式 + 7 项新断言（共 24 项）
+- [x] `make clean && make` 0 warning
+- [ ] 用户重新登录 LittleSkin 账户后启动，确认不再出现刷新警告
+
 ## Yggdrasil clientToken 持久化（2026-11-24，已实施）
 
 背景：LittleSkin 账户 token 过期后刷新必然 403 —— `ygg_refresh_token()` 把 profile UUID
