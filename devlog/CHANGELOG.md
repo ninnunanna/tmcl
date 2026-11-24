@@ -37,7 +37,10 @@
 - ✅ http 层单测 `/tmp/http_status_test.c`：401（无 token / 坏 token）、200、404、403、204、DNS 失败 8 项全过；body 不残留状态码标记
 - ✅ 真实链路：`ms_refresh` 换出 1078 字节 token，用它请求 `/minecraft/profile` 得 200；坏 token 得 401
 - ✅ `./tmcl`（tmux 100x24）走 Account → `n` → Microsoft → 设备码页面正常显示 code，`q` 可取消并回到账户页
-- ⬜ 旧的 `accounts.json` 里被截断的 token 由启动时 `account_refresh_token()` 自动重换覆写；LittleSkin 旧 token 同为 511 截断，若 refresh 被服务端拒绝需重新登录
+- ✅ 实测自愈：用户 11-24 21:03 用 tmcl 启动 `Juice-26.2`，`accounts.json` 里 microsoft 账户的
+  token 从 511 字节被 `account_refresh_token()` 覆盖成 **1078** 字节，游戏日志 `Setting user: ninnu`；
+  把落盘的这个 token 再拿去请求 `/minecraft/profile` 得 200，确认可联机
+- ⬜ LittleSkin 旧 token 同为 511 截断，`/authserver/refresh` 未必接受被截断的 accessToken，必要时重新登录
 
 ## 2026-10-31 — 安装模块拆分 + 公共 HTTP/JSON 层
 
