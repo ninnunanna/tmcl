@@ -20,6 +20,21 @@
       改成 2048 + `ms_full_login` 长度检查；`new_token` / `ls_token` / `yu_token` / `ms_mc_token`
       同步放大
 
+## Yggdrasil clientToken 持久化（2026-11-24，已实施）
+
+背景：LittleSkin 账户 token 过期后刷新必然 403 —— `ygg_refresh_token()` 把 profile UUID
+当 clientToken 发出去，而服务端要求的是 authenticate 时那一个；刷新失败还是静默的。
+分支 `fix/ygg-client-token`。
+
+- [x] `AccountInfo.client_token[64]`，`accounts.json` 读写 `client_token`
+- [x] `gen_client_token()`：UUID v4 形式随机值，authenticate 请求体里发送，服务端回传值优先
+- [x] `ygg_refresh_token()` 三态返回；`validate` 按 200/204 判有效；只用落盘 clientToken
+- [x] `account_refresh_token()` 返回 int，成功后 `account_write`（Yggdrasil 刷新结果原来不落盘）
+- [x] `begin_version()` 在刷新被拒时提示重新登录
+- [x] `ygg_auth()` 改用 cJSON 拼请求体（密码含引号/反斜杠不再拼坏 JSON）
+- [x] 验证：假 Yggdrasil 服务端 16 项断言全过 + `make clean && make` 0 warning
+- [ ] LittleSkin 真实账号重新登录一次，确认能自动刷新（待用户验证）
+
 ## 警告清零（-Wall 0 warning 目标）
 
 现状：2026-10-17 全量重建统计 84 条警告。分布：

@@ -601,8 +601,12 @@ void begin_version(VersionState *state, ConfigState *ConfigState) {
   // ---- 账户信息（从选中的账户读取，启动前刷新 token）----
   AccountInfo *acct =
       g_account_state ? account_get_selected(g_account_state) : NULL;
-  if (acct)
-    account_refresh_token(acct);
+  if (acct && !account_refresh_token(acct)) {
+    // 服务端明确拒绝刷新：离线模式仍能进游戏，但联机验证会失败
+    printf("  Account: could not refresh token for %s; re-login in the Account "
+           "page if multiplayer auth fails.\n",
+           acct->username);
+  }
   const char *uname = acct ? acct->username : "Player";
   const char *uuid_str =
       acct ? acct->uuid : "00000000-0000-0000-0000-000000000000";

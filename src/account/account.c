@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 // ------函数声明------
@@ -363,14 +364,48 @@ static int ms_check_ownership(const char *mc_token, int *status_out) {
 #define LITTLESKIN_ROOT "https://littleskin.cn/api/yggdrasil"
 #define LITTLESKIN_AUTH LITTLESKIN_ROOT "/authserver/authenticate"
 
+// 生成随机 UUID v4 形式的 clientToken。
+// Yggdrasil 规定 refresh 时必须带上 authenticate 时用的 clientToken，
+// 所以这个值必须落盘；不传的话由服务端生成，客户端之后就无从得知了。
+static void gen_client_token(char *out, size_t size) {
+  unsigned char b[16];
+  FILE *f = fopen("/dev/urandom", "rb");
+  size_t n = f ? fread(b, 1, sizeof(b), f) : 0;
+  if (f)
+    fclose(f);
+  if (n == sizeof(b)) {
+    b[6] = (unsigned char)((b[6] & 0x0f) | 0x40); // version 4
+    b[8] = (unsigned char)((b[8] & 0x3f) | 0x80); // variant RFC 4122
+    snprintf(out, size,
+             "%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-"
+             "%02x%02x%02x%02x%02x%02x",
+             b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9],
+             b[10], b[11], b[12], b[13], b[14], b[15]);
+    return;
+  }
+  // 拿不到随机源时退化成进程级唯一值，作 clientToken 够用
+  snprintf(out, size, "tmcl-%ld-%d", (long)time(NULL), (int)getpid());
+}
+
 // 执行 Yggdrasil 认证，返回 JSON 响应（调用者 cJSON_Delete）
+// 请求体用 cJSON 拼：密码里可能出现引号 / 反斜杠，手写 JSON 会被破坏
 static cJSON *ygg_auth(const char *server, const char *email,
-                       const char *password) {
-  char *post = NULL;
-  asprintf(&post,
-           "{\"agent\":{\"name\":\"Minecraft\",\"version\":1},"
-           "\"username\":\"%s\",\"password\":\"%s\"}",
-           email, password);
+                       const char *password, const char *client_token) {
+  cJSON *body = cJSON_CreateObject();
+  if (!body)
+    return NULL;
+  cJSON *agent = cJSON_AddObjectToObject(body, "agent");
+  if (!agent) {
+    cJSON_Delete(body);
+    return NULL;
+  }
+  cJSON_AddStringToObject(agent, "name", "Minecraft");
+  cJSON_AddNumberToObject(agent, "version", 1);
+  cJSON_AddStringToObject(body, "username", email);
+  cJSON_AddStringToObject(body, "password", password);
+  cJSON_AddStringToObject(body, "clientToken", client_token);
+  char *post = cJSON_PrintUnformatted(body);
+  cJSON_Delete(body);
   if (!post)
     return NULL;
   char *resp = account_http_fetch(server, post, NULL, "application/json", NULL);
@@ -382,13 +417,21 @@ static cJSON *ygg_auth(const char *server, const char *email,
   return j;
 }
 
-// LittleSkin / Yggdrasil 登录流程：返回 access_token + 选中的 profile
+// LittleSkin / Yggdrasil 登录流程：返回 access_token + clientToken + 选中的 profile
 // 如果有多个 profile，让用户选择；单个则自动选择
 static int ygg_login(const char *server, const char *email,
                      const char *password, char *uuid_out, size_t uuid_sz,
                      char *name_out, size_t name_sz, char *token_out,
-                     size_t token_sz) {
-  cJSON *j = ygg_auth(server, email, password);
+                     size_t token_sz, char *client_token_out, size_t ct_sz,
+                     char *err_out, size_t err_sz) {
+  if (err_out && err_sz)
+    err_out[0] = '\0';
+
+  // clientToken 由客户端生成并随 authenticate 发出，之后 refresh 要原样回传
+  char client_token[64] = {0};
+  gen_client_token(client_token, sizeof(client_token));
+
+  cJSON *j = ygg_auth(server, email, password, client_token);
   if (!j)
     return 0;
 
@@ -457,12 +500,31 @@ static int ygg_login(const char *server, const char *email,
     return 0;
   }
 
+  // 存不下就报错，不能静默截断（截断的 token 联机时必然 401）
+  if (strlen(at->valuestring) >= token_sz) {
+    if (err_out && err_sz)
+      snprintf(err_out, err_sz, "Access token too long (%zu bytes).",
+               strlen(at->valuestring));
+    cJSON_Delete(j);
+    return 0;
+  }
+
   strncpy(uuid_out, uuid, uuid_sz - 1);
   uuid_out[uuid_sz - 1] = '\0';
   strncpy(name_out, name, name_sz - 1);
   name_out[name_sz - 1] = '\0';
   strncpy(token_out, at->valuestring, token_sz - 1);
   token_out[token_sz - 1] = '\0';
+
+  // 优先用服务端回传的 clientToken（可能与请求值不同），没有再用手上的
+  cJSON *ct = cJSON_GetObjectItem(j, "clientToken");
+  const char *ct_val =
+      (ct && cJSON_IsString(ct) && ct->valuestring[0]) ? ct->valuestring
+                                                       : client_token;
+  if (client_token_out && ct_sz > 0) {
+    strncpy(client_token_out, ct_val, ct_sz - 1);
+    client_token_out[ct_sz - 1] = '\0';
+  }
   cJSON_Delete(j);
   return 1;
 }
@@ -712,6 +774,7 @@ fail_with_at:
 }
 
 /* ── Microsoft Token 刷新 ── */
+// 返回 1 = 成功，0 = refresh_token 被拒（需要重新登录），-1 = 网络失败
 static int ms_refresh(const char *refresh_token, char *mc_token_out,
                       size_t mc_token_sz) {
   char *post = NULL;
@@ -720,14 +783,15 @@ static int ms_refresh(const char *refresh_token, char *mc_token_out,
            "&scope=%s",
            MICROSOFT_CLIENT_ID, refresh_token, MS_SCOPE);
   if (!post)
-    return 0;
+    return -1;
 
+  int status = 0;
   char *resp =
       account_http_fetch(MS_TOKEN_URL, post, NULL,
-                         "application/x-www-form-urlencoded", NULL);
+                         "application/x-www-form-urlencoded", &status);
   free(post);
   if (!resp)
-    return 0;
+    return status ? 0 : -1;
 
   cJSON *j = cJSON_Parse(resp);
   free(resp);
@@ -757,57 +821,88 @@ static int ms_refresh(const char *refresh_token, char *mc_token_out,
   if (!mc_token)
     return 0;
 
-  strncpy(mc_token_out, mc_token, mc_token_sz - 1);
-  mc_token_out[mc_token_sz - 1] = '\0';
+  // 存不下就报错，不静默截断（截断的 token 联机时必然 401）
+  if (strlen(mc_token) >= mc_token_sz) {
+    free(mc_token);
+    return 0;
+  }
+  snprintf(mc_token_out, mc_token_sz, "%s", mc_token);
   free(mc_token);
   return 1;
 }
 
-static void ygg_refresh_token(AccountInfo *a) {
+// 刷新 Yggdrasil token（启动前调用）。
+// 返回 1 = 仍然有效或已刷新；0 = 确定失效（需要重新登录）；-1 = 网络失败，状态未知
+static int ygg_refresh_token(AccountInfo *a) {
   if (!a || !a->access_token[0] || !a->auth_server[0])
-    return;
+    return -1;
 
-  // Step 1: 验证当前 token
-  char *vp = NULL;
-  asprintf(&vp, "{\"accessToken\":\"%s\"}", a->access_token);
+  // Step 1: 验证当前 token —— 200/204 表示仍然有效，无需刷新
+  cJSON *vbody = cJSON_CreateObject();
+  cJSON_AddStringToObject(vbody, "accessToken", a->access_token);
+  char *vp = cJSON_PrintUnformatted(vbody);
+  cJSON_Delete(vbody);
   if (!vp)
-    return;
+    return -1;
+
   char validate_url[512];
   snprintf(validate_url, sizeof(validate_url), "%s/authserver/validate",
            a->auth_server);
+  int vstatus = 0;
   char *v_resp =
-      account_http_fetch(validate_url, vp, NULL, "application/json", NULL);
+      account_http_fetch(validate_url, vp, NULL, "application/json", &vstatus);
   free(vp);
-  if (v_resp) {
-    free(v_resp);
-    return;
-  } // 204 No Content → valid, 无需刷新
+  free(v_resp);
+  if (vstatus == 200 || vstatus == 204)
+    return 1;
+  if (vstatus == 0)
+    return -1; // 网络问题，不能据此判定 token 失效
 
-  // Step 2: 刷新 token
-  char *rp = NULL;
-  asprintf(&rp, "{\"accessToken\":\"%s\",\"clientToken\":\"%s\"}",
-           a->access_token, a->uuid);
+  // 旧版本账户没记 clientToken，refresh 必然过不了服务端校验
+  if (!a->client_token[0])
+    return 0;
+
+  // Step 2: 刷新 token —— clientToken 必须是 authenticate 时那一个
+  cJSON *rbody = cJSON_CreateObject();
+  cJSON_AddStringToObject(rbody, "accessToken", a->access_token);
+  cJSON_AddStringToObject(rbody, "clientToken", a->client_token);
+  char *rp = cJSON_PrintUnformatted(rbody);
+  cJSON_Delete(rbody);
   if (!rp)
-    return;
+    return -1;
+
   char refresh_url[512];
   snprintf(refresh_url, sizeof(refresh_url), "%s/authserver/refresh",
            a->auth_server);
+  int rstatus = 0;
   char *r_resp =
-      account_http_fetch(refresh_url, rp, NULL, "application/json", NULL);
+      account_http_fetch(refresh_url, rp, NULL, "application/json", &rstatus);
   free(rp);
   if (!r_resp)
-    return;
+    return rstatus ? 0 : -1; // 有状态码 = 被服务端拒绝；0 = 网络失败
 
   cJSON *j = cJSON_Parse(r_resp);
   free(r_resp);
   if (!j)
-    return;
+    return 0;
+
+  int ok = 0;
   cJSON *at = cJSON_GetObjectItem(j, "accessToken");
-  if (at && cJSON_IsString(at)) {
-    strncpy(a->access_token, at->valuestring, sizeof(a->access_token) - 1);
-    a->access_token[sizeof(a->access_token) - 1] = '\0';
+  if (at && cJSON_IsString(at) && at->valuestring[0]) {
+    if (strlen(at->valuestring) >= sizeof(a->access_token)) {
+      cJSON_Delete(j);
+      return 0; // 存不下就报错，不静默截断
+    }
+    snprintf(a->access_token, sizeof(a->access_token), "%s", at->valuestring);
+    ok = 1;
   }
+  // 服务端可能轮换 clientToken，跟着更新
+  cJSON *ct = cJSON_GetObjectItem(j, "clientToken");
+  if (ct && cJSON_IsString(ct) && ct->valuestring[0] &&
+      strlen(ct->valuestring) < sizeof(a->client_token))
+    snprintf(a->client_token, sizeof(a->client_token), "%s", ct->valuestring);
   cJSON_Delete(j);
+  return ok;
 }
 
 // ======================== 账户管理 ========================
@@ -862,6 +957,9 @@ void account_init(AccountState *state, ConfigState *cstate) {
     j = cJSON_GetObjectItem(obj, "refresh_token");
     if (j && cJSON_IsString(j))
       strncpy(a->refresh_token, j->valuestring, sizeof(a->refresh_token) - 1);
+    j = cJSON_GetObjectItem(obj, "client_token");
+    if (j && cJSON_IsString(j))
+      strncpy(a->client_token, j->valuestring, sizeof(a->client_token) - 1);
     j = cJSON_GetObjectItem(obj, "auth_server");
     if (j && cJSON_IsString(j))
       strncpy(a->auth_server, j->valuestring, sizeof(a->auth_server) - 1);
@@ -887,6 +985,7 @@ void account_write(AccountState *state) {
     cJSON_AddStringToObject(obj, "type", a->type);
     cJSON_AddStringToObject(obj, "access_token", a->access_token);
     cJSON_AddStringToObject(obj, "refresh_token", a->refresh_token);
+    cJSON_AddStringToObject(obj, "client_token", a->client_token);
     cJSON_AddStringToObject(obj, "auth_server", a->auth_server);
     cJSON_AddStringToObject(obj, "skin_path", a->skin_path);
     cJSON_AddBoolToObject(obj, "selected", a->selected ? 1 : 0);
@@ -897,22 +996,41 @@ void account_write(AccountState *state) {
   cJSON_Delete(arr);
 }
 
-void account_refresh_token(AccountInfo *a) {
-  if (!a || !a->access_token[0])
-    return;
+// 启动前刷新选中账户的 token。
+// 返回 1 = token 可用（无需刷新或已刷新），0 = 刷新失败（已失效，需要重新登录）
+int account_refresh_token(AccountInfo *a) {
+  if (!a)
+    return 1;
 
   if (strcmp(a->type, "microsoft") == 0) {
-    if (!a->refresh_token[0])
-      return;
+    if (!a->access_token[0] || !a->refresh_token[0])
+      return 1;
     char new_token[2048] = {0};
-    if (ms_refresh(a->refresh_token, new_token, sizeof(new_token))) {
-      strncpy(a->access_token, new_token, sizeof(a->access_token) - 1);
-      a->access_token[sizeof(a->access_token) - 1] = '\0';
+    int r = ms_refresh(a->refresh_token, new_token, sizeof(new_token));
+    if (r < 0)
+      return 1; // 网络层失败：不能据此判定令牌失效
+    if (r == 0)
+      return 0;
+    snprintf(a->access_token, sizeof(a->access_token), "%s", new_token);
+    if (g_account_state)
       account_write(g_account_state);
-    }
-  } else {
-    ygg_refresh_token(a);
+    return 1;
   }
+
+  // 离线账户没有 token
+  if (strcmp(a->type, "littleskin") != 0 && strcmp(a->type, "third_party") != 0)
+    return 1;
+  if (!a->access_token[0])
+    return 1;
+
+  int r = ygg_refresh_token(a);
+  if (r < 0)
+    return 1; // 网络层失败：不误报
+  if (r == 0)
+    return 0;
+  if (g_account_state)
+    account_write(g_account_state);
+  return 1;
 }
 
 AccountInfo *account_get_selected(AccountState *state) {
@@ -1107,10 +1225,13 @@ static void new_account_popup(AccountState *state) {
       return;
 
     char ls_uuid[64] = {0}, ls_name[32] = {0}, ls_token[2048] = {0};
+    char ls_client[64] = {0}, ls_err[128] = {0};
     if (!ygg_login(LITTLESKIN_AUTH, email, password, ls_uuid, sizeof(ls_uuid),
-                   ls_name, sizeof(ls_name), ls_token, sizeof(ls_token))) {
+                   ls_name, sizeof(ls_name), ls_token, sizeof(ls_token),
+                   ls_client, sizeof(ls_client), ls_err, sizeof(ls_err))) {
       clear();
-      mvprintw(5, 4, "Login failed. Check email/password.");
+      mvprintw(5, 4, "%s",
+               ls_err[0] ? ls_err : "Login failed. Check email/password.");
       mvprintw(7, 4, "Press any key to return...");
       getch();
       clear();
@@ -1127,6 +1248,7 @@ static void new_account_popup(AccountState *state) {
     strncpy(a->uuid, ls_uuid, sizeof(a->uuid) - 1);
     strncpy(a->type, type_keys[sel], sizeof(a->type) - 1);
     strncpy(a->access_token, ls_token, sizeof(a->access_token) - 1);
+    strncpy(a->client_token, ls_client, sizeof(a->client_token) - 1);
     strncpy(a->auth_server, LITTLESKIN_ROOT, sizeof(a->auth_server) - 1);
     a->selected = 0;
     if (state->account_count == 1) {
@@ -1173,10 +1295,13 @@ static void new_account_popup(AccountState *state) {
       return;
 
     char yu_uuid[64] = {0}, yu_name[32] = {0}, yu_token[2048] = {0};
+    char yu_client[64] = {0}, yu_err[128] = {0};
     if (!ygg_login(server_url, email, password, yu_uuid, sizeof(yu_uuid),
-                   yu_name, sizeof(yu_name), yu_token, sizeof(yu_token))) {
+                   yu_name, sizeof(yu_name), yu_token, sizeof(yu_token),
+                   yu_client, sizeof(yu_client), yu_err, sizeof(yu_err))) {
       clear();
-      mvprintw(5, 4, "Login failed. Check URL/email/password.");
+      mvprintw(5, 4, "%s",
+               yu_err[0] ? yu_err : "Login failed. Check URL/email/password.");
       mvprintw(7, 4, "Press any key to return...");
       getch();
       clear();
@@ -1193,6 +1318,7 @@ static void new_account_popup(AccountState *state) {
     strncpy(a->uuid, yu_uuid, sizeof(a->uuid) - 1);
     strncpy(a->type, type_keys[sel], sizeof(a->type) - 1);
     strncpy(a->access_token, yu_token, sizeof(a->access_token) - 1);
+    strncpy(a->client_token, yu_client, sizeof(a->client_token) - 1);
     strncpy(a->auth_server, server_url, sizeof(a->auth_server) - 1);
     a->selected = 0;
     if (state->account_count == 1) {

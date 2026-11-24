@@ -1,5 +1,42 @@
 # TMCL 开发日志
 
+## 2026-11-24 — Yggdrasil clientToken 持久化（LittleSkin 刷新）
+
+分支 `fix/ygg-client-token`。
+
+### 问题
+- `ygg_refresh_token()` 从未保存过 clientToken：authenticate 不传，服务端自己生成一个，
+  客户端之后就不知道了；refresh 时把 **profile UUID** 当 clientToken 发出去，服务端按
+  Yggdrasil 规范一律 403 `ForbiddenOperationException` —— token 一过期就只能重新登录
+- 刷新结果只改内存、不写 `accounts.json`，下次启动又得拿旧 token 再刷一次
+- 刷新失败完全静默，启动照常进行，玩家只在联机时看到认证失败
+- `ygg_auth()` 用手写 `%s` 拼 JSON，密码里带 `"` / `\` 会拼出坏请求
+
+### 修复
+- ✅ `AccountInfo.client_token[64]`：登录时 `gen_client_token()` 生成 UUID v4 形式的
+  clientToken（`/dev/urandom`，失败退化为 `tmcl-<time>-<pid>`），放进 authenticate 请求体；
+  服务端回传值优先，落盘到 `accounts.json` 的 `client_token`
+- ✅ `ygg_refresh_token()` 改为三态（1 = 有效/已刷新、0 = 明确失效、-1 = 网络失败），
+  只用落盘的 clientToken；`validate` 按状态码 200/204 判有效，不再依赖「响应体非空」
+- ✅ `account_refresh_token()` 改为返回 int；Yggdrasil 与 Microsoft 刷新成功后都写回
+  `accounts.json`（Yggdrasil 原来只改内存）；网络失败不判失效
+- ✅ `begin_version()` 在刷新被拒时打印
+  `Account: could not refresh token for <名字>; re-login in the Account page if multiplayer auth fails.`
+- ✅ `ygg_auth()` 改用 cJSON 构造请求体
+- ✅ `ygg_login()` 对超长 access token 报 `Access token too long (N bytes).`，不静默截断
+
+### 验证
+- ✅ 假 Yggdrasil 服务端（`/tmp/ygg_fake_server.py`，严格校验 clientToken）+ `/tmp/ygg_test.c`
+  16 项断言全过：带引号/反斜杠密码登录、clientToken 捕获、**用 profile UUID 当 clientToken
+  被服务端 403**（复现旧 bug）、用落盘 clientToken 刷新成功并轮换 token、无 clientToken 的
+  老账户明确返回 0、网络不可达返回 -1、刷新结果写回 `accounts.json`（重新读盘校验）、错密码拒绝
+- ✅ 真实 `accounts.json` 副本走查：3 个 LittleSkin 老账户（511 字节截断 token、无 client_token）
+  返回 0（会触发启动警告），离线账户与 Microsoft 账户返回 1
+- ✅ `make clean && make` 0 warning
+- ⬜ LittleSkin 真实账号重新登录一次，确认 `accounts.json` 写入 `client_token` 且过期后能
+  自动刷新（需要账号密码，本次未执行）
+
+
 ## 2026-11-24 — Microsoft 登录诊断 + access_token 截断修复
 
 分支 `fix/ms-auth-diagnostics`。

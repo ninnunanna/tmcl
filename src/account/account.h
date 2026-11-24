@@ -11,6 +11,7 @@ typedef struct {
   char type[16];            // offline / mojang / microsoft / third_party
   char access_token[2048];  // OAuth2 / Yggdrasil access token（MC JWT 实测 1078 字节）
   char refresh_token[1024]; // Microsoft refresh token（实测 393 字节）
+  char client_token[64];    // Yggdrasil clientToken（登录时生成并落盘，refresh 必须原样回传）
   char auth_server[256];    // 第三方 Yggdrasil API 根 URL（仅 third_party）
   char skin_path[256];      // 离线模式自定义皮肤文件路径
   int selected;             // 当前选中的账户
@@ -32,7 +33,8 @@ void account_write(AccountState *state);
 void account_cleanup(AccountState *state);
 // 获取当前选中账户（供 begin_version 使用）
 AccountInfo *account_get_selected(AccountState *state);
-void account_refresh_token(AccountInfo *a);
+// 刷新选中账户的 token：1 = 可用（无需刷新或已刷新），0 = 刷新失败需重新登录
+int account_refresh_token(AccountInfo *a);
 // 全局指针，由 main.c 设置
 extern AccountState *g_account_state;
 

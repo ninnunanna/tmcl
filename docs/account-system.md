@@ -9,7 +9,8 @@ typedef struct {
   char type[16];           // offline / microsoft / littleskin / third_party
   char access_token[2048]; // OAuth2 / Yggdrasil access token（MC JWT 实测 1078 字节）
   char refresh_token[1024]; // Microsoft refresh token（实测 393 字节）
-  char auth_server[256];   // 第三方 Yggdrasil API 根 URL (仅 third_party)
+  char client_token[64];   // Yggdrasil clientToken（登录时生成并落盘，refresh 必须原样回传）
+  char auth_server[256];   // 第三方 Yggdrasil API 根 URL (仅 littleskin / third_party)
   char skin_path[256];     // PNG 皮肤文件路径 (仅 offline, 64x64)
   int selected;            // 当前选中账户
 } AccountInfo;
@@ -29,7 +30,36 @@ refresh 换来的，只在内存里流转）1865 字节，XBL token 1698 字节�
 `/minecraft/profile` 一律回 401（表现为「登录成功但联机进不去」）。现在统一 2048，
 `ms_full_login` 里另加长度检查：存不下就报 `Minecraft token too long to store`，
 不再静默截断。老的 `accounts.json` 里被截断的 token 会在启动时 `account_refresh_token()`
-重新换取并覆写。
+重新换取并覆写（Microsoft 走 refresh_token 链；Yggdrasil 的截断 token 已被服务端判为
+无效，只能重新登录）。
+
+## Yggdrasil clientToken
+
+`clientToken` 是客户端自己生成的不透明字符串（UUID v4 形式，`gen_client_token()`
+从 `/dev/urandom` 取）。Yggdrasil 规定 `/authserver/refresh` 必须带上
+authenticate 时用的那个 clientToken，所以：
+
+- `ygg_login()` 生成 clientToken 并放进 authenticate 请求体，服务端回传的
+  `clientToken` 优先（可能被轮换），落盘到 `accounts.json` 的 `client_token`
+- `ygg_refresh_token()` 只用落盘的 clientToken 拼 refresh 请求体
+
+早先的实现完全没有记录 clientToken，refresh 时把 **profile UUID** 当 clientToken
+发出去，服务端一律 403 `ForbiddenOperationException`——token 过期后刷新必然失败，
+只能重新登录。现在没有 `client_token` 字段的老账户会明确返回「需要重新登录」，
+不再静默带失效 token 启动。
+
+### Token 刷新（启动前）
+
+`begin_version()` → `account_refresh_token()`，返回值：
+
+| 返回值 | 含义 | `begin_version` 行为 |
+|--------|------|---------------------|
+| 1 | 无需刷新 / 刷新成功 | 正常启动，刷新结果写回 `accounts.json` |
+| 0 | 服务端明确拒绝，token 已失效 | 打印 `Account: could not refresh token for <名字>; re-login in the Account page if multiplayer auth fails.` 后继续启动（离线模式仍可进游戏） |
+
+网络层失败（状态码 0，DNS/超时/连不上）不判失效，返回 1 且不打印警告，避免误报。
+Yggdrasil 刷新成功后新旧 token 都写回 `accounts.json`（旧实现只改内存，下次启动
+还得再刷一次）。
 
 ## UUID v3 生成 (离线账户)
 
@@ -86,8 +116,11 @@ entitlements 仍显示拥有 Java 版（`source: PURCHASE`）。官方启动器�
 
 ### LittleSkin
 1. 用户输入邮箱 + 密码
-2. POST /authserver/authenticate → access_token + profiles
-3. 用户选择角色 → 存储 UUID + username + token
+2. 生成 clientToken → POST /authserver/authenticate → access_token + clientToken + profiles
+3. 用户选择角色 → 存储 UUID + username + token + clientToken
+
+请求体用 cJSON 构造，密码里的 `"`、`\` 等字符会被正确转义（手写 JSON 会在这种
+密码上直接拼出坏请求）。
 
 ## 启动时使用
 
