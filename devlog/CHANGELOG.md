@@ -1,5 +1,44 @@
 # TMCL 开发日志
 
+## 2026-11-24 — Microsoft 登录诊断 + access_token 截断修复
+
+分支 `fix/ms-auth-diagnostics`。
+
+### 排查结论
+- 用户报告的「No Minecraft profile」不是 tmcl 的登录 bug：该微软账号**拥有 Java 版授权**
+  （`entitlements/license` 四项 `PURCHASE`、`mcstore` 有 `game_minecraft`），但**从未创建
+  Java 档案**，`GET /minecraft/profile` 稳定 404；官方启动器同一时刻拿到同样的 404 并在
+  `launcher_log.txt` 记下 `Account has no java profile setup`（`UnifiedMSAAccounts.cpp:1097`）。
+- 用户在官方启动器点 Play 建档后，同一 token 立刻 200（`id 2b761d06bbb448afa092009089278f8d`
+  / `name ninnu`），tmcl 随后登录成功。
+- 留在 tmcl 侧的缺陷是诊断能力：认证请求不看 HTTP 状态码、无超时、无重试，且
+  `ms_xsts_auth` 的 `XErr` 诊断分支实际不可达。
+
+### 修复
+- ✅ `src/common/http.h`：`HttpOpts` 新增 `int *status_out`，内存请求把 HTTP 状态码带回
+  （0 = 网络层失败），下载路径不受影响
+- ✅ `src/common/http.c`：请求带 `-w "\n@@TMCL_HTTP_STATUS:%{http_code}@@"`，`run_curl_memory`
+  读完 body 后剥离标记并解析状态码
+- ✅ `src/account/account.c`：`account_http_fetch` 增加 `status_out`、`--max-time 30` /
+  `--connect-timeout 10`、网络错误/429/5xx 重试 3 次（间隔 1s、2s），401/403/404 直接返回
+- ✅ MS 各步按状态码分支：401 报「token 失效」、404 在 profile 一步报「还没建档案」、
+  其余报 `HTTP <码>`；`entitlements/mcstore` 查询失败不再误报「不拥有 Java 版」
+- ✅ `ms_xsts_auth` 先解析 401 响应体里的 `XErr` 再判 Token，封禁 / 无 Xbox 账号 / 儿童账号
+  三条诊断从死代码变可达
+- ✅ profile 404 文案改为 `This account owns Java Edition but has no Java profile yet.` +
+  `Start Java Edition once in the official launcher to create it.`
+- ✅ `AccountInfo.access_token` / `refresh_token` 与各 staging buffer 从 512 放大到 2048/1024：
+  MC access token 实测 **1078 字节**、MS access token **1865 字节**，原来 511 字节的截断让
+  token 永远无效（登录看起来成功、联机被 401）；`ms_full_login` 增加长度检查，存不下就报
+  `Minecraft token too long to store` 而不是静默截断
+
+### 验证
+- ✅ `make clean && make` 0 warning
+- ✅ http 层单测 `/tmp/http_status_test.c`：401（无 token / 坏 token）、200、404、403、204、DNS 失败 8 项全过；body 不残留状态码标记
+- ✅ 真实链路：`ms_refresh` 换出 1078 字节 token，用它请求 `/minecraft/profile` 得 200；坏 token 得 401
+- ✅ `./tmcl`（tmux 100x24）走 Account → `n` → Microsoft → 设备码页面正常显示 code，`q` 可取消并回到账户页
+- ⬜ 旧的 `accounts.json` 里被截断的 token 由启动时 `account_refresh_token()` 自动重换覆写；LittleSkin 旧 token 同为 511 截断，若 refresh 被服务端拒绝需重新登录
+
 ## 2026-10-31 — 安装模块拆分 + 公共 HTTP/JSON 层
 
 ### 重构

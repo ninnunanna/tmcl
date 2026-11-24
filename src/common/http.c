@@ -15,6 +15,11 @@
 #define HTTP_MAX_ARGS 80
 #define HTTP_MAX_HEADERS 24
 
+// 内存请求要拿状态码：让 curl 在 body 末尾追加一行标记，读完再剥离。
+// 用标记而不是 -i（响应头）是为了不解析 HTTP 头，也不改变 body 的语义。
+#define HTTP_STATUS_TAG "@@TMCL_HTTP_STATUS:"
+#define HTTP_STATUS_FORMAT "\n" HTTP_STATUS_TAG "%{http_code}@@"
+
 typedef struct {
   char *items[HTTP_MAX_ARGS];
   int count;
@@ -82,8 +87,21 @@ static char *read_all_fd(int fd) {
   return buf;
 }
 
+// 剥离 -w 追加的状态码标记并返回状态码；没有标记返回 0（未请求状态码）。
+static int take_status(char *body) {
+  if (!body)
+    return 0;
+  char *p = strstr(body, "\n" HTTP_STATUS_TAG);
+  if (!p)
+    return 0;
+  int code = atoi(p + strlen("\n" HTTP_STATUS_TAG));
+  *p = '\0';
+  return code;
+}
+
 // 内存请求：curl 的 stdout 接到管道；即使 curl 退出码非 0 也返回已读 body。
-static char *run_curl_memory(char *const argv[]) {
+// status_out 非 NULL 时写入 HTTP 状态码，0 表示 curl 根本没拿到响应。
+static char *run_curl_memory(char *const argv[], int *status_out) {
   int fds[2];
   if (pipe(fds) != 0)
     return NULL;
@@ -115,6 +133,8 @@ static char *run_curl_memory(char *const argv[]) {
       return NULL;
     }
   }
+  if (status_out)
+    *status_out = take_status(body);
   return body;
 }
 
@@ -162,6 +182,8 @@ char *http_get_memory(const char *url, const char *content_type,
   const HttpOpts *o = opts ? opts : &default_opts;
   if (o->header_count < 0 || o->header_count > HTTP_MAX_HEADERS)
     return NULL;
+  if (o->status_out)
+    *o->status_out = 0;
 
   HttpArgv a = {{0}, 0};
   char ct_buf[300];
@@ -202,10 +224,14 @@ char *http_get_memory(const char *url, const char *content_type,
     HTTP_ARG(a, "--fail", NULL);
   if (o->show_error)
     HTTP_ARG(a, "--show-error", NULL);
+  if (o->status_out) {
+    HTTP_ARG(a, "-w", NULL);
+    HTTP_ARG(a, HTTP_STATUS_FORMAT, NULL);
+  }
 
   HTTP_ARG(a, url, NULL);
   a.items[a.count] = NULL;
-  return run_curl_memory(a.items);
+  return run_curl_memory(a.items, o->status_out);
 }
 
 char *http_post_memory(const char *url, const char *body,
@@ -217,6 +243,8 @@ char *http_post_memory(const char *url, const char *body,
   const HttpOpts *o = opts ? opts : &default_opts;
   if (o->header_count < 0 || o->header_count > HTTP_MAX_HEADERS)
     return NULL;
+  if (o->status_out)
+    *o->status_out = 0;
 
   HttpArgv a = {{0}, 0};
   char ct_buf[300];
@@ -257,12 +285,16 @@ char *http_post_memory(const char *url, const char *body,
     HTTP_ARG(a, "--fail", NULL);
   if (o->show_error)
     HTTP_ARG(a, "--show-error", NULL);
+  if (o->status_out) {
+    HTTP_ARG(a, "-w", NULL);
+    HTTP_ARG(a, HTTP_STATUS_FORMAT, NULL);
+  }
 
   HTTP_ARG(a, "--data-raw", NULL);
   HTTP_ARG(a, body, NULL);
   HTTP_ARG(a, url, NULL);
   a.items[a.count] = NULL;
-  return run_curl_memory(a.items);
+  return run_curl_memory(a.items, o->status_out);
 }
 
 HttpResult http_download_file(const char *url, const char *dest,

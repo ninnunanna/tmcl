@@ -1,5 +1,25 @@
 # TODO — 开发待办
 
+## Microsoft 登录诊断（2026-11-24，已实施）
+
+背景：排查 TMCL 无法登录 Microsoft 账户，根因在账号侧——该账号拥有 Java 版授权
+（`entitlements/license` 四项 `PURCHASE`）但从未创建 Java 档案，`/minecraft/profile`
+返回 404，官方启动器日志同样记录 `Account has no java profile setup`。tmcl 报错文案
+在事实层面没错，但暴露了认证层的诊断缺陷：不看 HTTP 状态码、无超时、无重试，以及
+`ms_xsts_auth` 的 XErr 诊断分支实际不可达（XSTS 的 XErr 走 401，原代码在取 Token
+失败时就返回 NULL 了）。分支 `fix/ms-auth-diagnostics`。
+
+- [x] `src/common/http.h`：`HttpOpts` 增加 `int *status_out`，非 NULL 时由内存请求写入状态码（0 = 网络层失败）
+- [x] `src/common/http.c`：`run_curl_memory` 接状态码；请求带 `-w "\n@@TMCL_HTTP_STATUS:%{http_code}@@"`，读完 body 后剥离标记
+- [x] `src/account/account.c`：`account_http_fetch` 增加 `status_out` 参数、`max_time_sec=30`/`connect_timeout_sec=10`、网络错误/429/5xx 重试 3 次
+- [x] MS 各步按状态码分支：401 = token 失效、404 = 无档案、其它 = HTTP 错误；拥有权查询失败不再误报「不拥有」
+- [x] `ms_xsts_auth` 回传 401 响应体里的 `XErr`，让封禁 / 无 Xbox 账号 / 儿童账号三条诊断真正可达
+- [x] profile 404 文案改为「拥有 Java 版但尚未创建档案，先用官方启动器启动一次」
+- [x] 验证：http 层单测（200/401/404/网络失败）+ 真实 token 请求 profile 得 200 + `./tmcl` 手动登录走查
+- [x] 顺带修掉 `access_token[512]` 截断：实测 MC JWT 1078 字节、MS access token 1865 字节，
+      改成 2048 + `ms_full_login` 长度检查；`new_token` / `ls_token` / `yu_token` / `ms_mc_token`
+      同步放大
+
 ## 警告清零（-Wall 0 warning 目标）
 
 现状：2026-10-17 全量重建统计 84 条警告。分布：

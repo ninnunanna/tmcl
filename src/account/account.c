@@ -26,25 +26,53 @@ void no_microsoft(void);
 // 统一走 common/http：POST/GET 返回响应体（动态分配，调用者 free）。
 // 保留旧辅助函数的语义：空响应返回 NULL（Yggdrasil validate 的 204 走
 // 刷新分支），非空错误 JSON 原样返回给调用方解析。
+// status_out 非 NULL 时写入 HTTP 状态码：0 = 网络层失败（DNS/连不上/超时）。
+// 网络错误、429 与 5xx 会重试（认证接口抖动很常见），401/403/404 直接返回。
+// 超时：连接 10s、整请求 30s，避免认证界面上永久卡死。
 static char *account_http_fetch(const char *url, const char *post_data,
                                 const char *auth_header,
-                                const char *content_type) {
+                                const char *content_type, int *status_out) {
   const char *headers[1] = {0};
   HttpOpts opts = {0};
+  int status = 0;
+  opts.status_out = &status;
+  opts.max_time_sec = 30;
+  opts.connect_timeout_sec = 10;
   if (auth_header) {
     headers[0] = auth_header;
     opts.headers = headers;
     opts.header_count = 1;
   }
 
-  char *body = post_data
-                   ? http_post_memory(url, post_data, content_type, &opts)
-                   : http_get_memory(url, content_type, &opts);
+  char *body = NULL;
+  for (int attempt = 0; attempt < 3; attempt++) {
+    if (attempt > 0)
+      sleep(attempt); // 重试前等 1s、2s
+    body = post_data ? http_post_memory(url, post_data, content_type, &opts)
+                     : http_get_memory(url, content_type, &opts);
+    // 0 = 没拿到响应；429/5xx = 服务端忙，这两种值得重试
+    if (status != 0 && status != 429 && status < 500)
+      break;
+    free(body);
+    body = NULL;
+  }
+
+  if (status_out)
+    *status_out = status;
   if (body && body[0] == '\0') {
     free(body);
     return NULL;
   }
   return body;
+}
+
+// 状态码 → 简短可读文本，用于界面提示
+static const char *http_status_text(int status, char *buf, size_t size) {
+  if (status == 0)
+    snprintf(buf, size, "network error");
+  else
+    snprintf(buf, size, "HTTP %d", status);
+  return buf;
 }
 
 // ======================== 离线 UUID 生成 (UUID v3) ========================
@@ -92,7 +120,7 @@ static char *js_get_str(cJSON *j, const char *key) {
 }
 
 // Step 3: Xbox Live 认证
-static char *ms_xbox_auth(const char *ms_token) {
+static char *ms_xbox_auth(const char *ms_token, int *status_out) {
   char *post = NULL;
   asprintf(
       &post,
@@ -103,9 +131,12 @@ static char *ms_xbox_auth(const char *ms_token) {
       ms_token);
   if (!post)
     return NULL;
+  int status = 0;
   char *resp = account_http_fetch("https://user.auth.xboxlive.com/user/authenticate",
-                          post, NULL, "application/json");
+                          post, NULL, "application/json", &status);
   free(post);
+  if (status_out)
+    *status_out = status;
   if (!resp)
     return NULL;
   cJSON *j = cJSON_Parse(resp);
@@ -118,7 +149,12 @@ static char *ms_xbox_auth(const char *ms_token) {
 }
 
 // Step 4: XSTS 认证 → 返回 {token, uhs} JSON
-static char *ms_xsts_auth(const char *xbox_token) {
+// XSTS 的业务失败（封禁 / 无 Xbox 账号 / 儿童账号）走 401 + {"XErr":...}，
+// 所以先解析 XErr，再决定是否取 Token，否则调用方永远看不到具体原因。
+static char *ms_xsts_auth(const char *xbox_token, int *status_out,
+                          long *xerr_out) {
+  if (xerr_out)
+    *xerr_out = 0;
   char *post = NULL;
   asprintf(&post,
            "{\"Properties\":{\"SandboxId\":\"RETAIL\",\"UserTokens\":[\"%s\"]},"
@@ -127,19 +163,25 @@ static char *ms_xsts_auth(const char *xbox_token) {
            xbox_token);
   if (!post)
     return NULL;
+  int status = 0;
   char *resp = account_http_fetch("https://xsts.auth.xboxlive.com/xsts/authorize", post,
-                          NULL, "application/json");
+                          NULL, "application/json", &status);
   free(post);
+  if (status_out)
+    *status_out = status;
   if (!resp)
     return NULL;
   cJSON *j = cJSON_Parse(resp);
   free(resp);
   if (!j)
     return NULL;
+  cJSON *xerr = cJSON_GetObjectItem(j, "XErr");
+  if (xerr && xerr_out)
+    *xerr_out = (long)xerr->valuedouble;
   cJSON *token = cJSON_GetObjectItem(j, "Token");
   cJSON *dc = cJSON_GetObjectItem(j, "DisplayClaims");
   char *result = NULL;
-  if (token && dc) {
+  if (!xerr && status == 200 && token && dc) {
     cJSON *xui_arr = cJSON_GetObjectItem(dc, "xui");
     cJSON *xui0 = cJSON_GetArrayItem(xui_arr, 0);
     cJSON *uhs = xui0 ? cJSON_GetObjectItem(xui0, "uhs") : NULL;
@@ -156,7 +198,7 @@ static char *ms_xsts_auth(const char *xbox_token) {
 }
 
 // Step 5: XSTS → Minecraft token
-static char *ms_mc_login(const char *xsts_json) {
+static char *ms_mc_login(const char *xsts_json, int *status_out) {
   cJSON *xj = cJSON_Parse(xsts_json);
   if (!xj)
     return NULL;
@@ -176,10 +218,13 @@ static char *ms_mc_login(const char *xsts_json) {
   if (!post)
     return NULL;
 
+  int status = 0;
   char *resp = account_http_fetch(
       "https://api.minecraftservices.com/authentication/login_with_xbox", post,
-      NULL, "application/json");
+      NULL, "application/json", &status);
   free(post);
+  if (status_out)
+    *status_out = status;
   if (!resp)
     return NULL;
   cJSON *j = cJSON_Parse(resp);
@@ -192,46 +237,58 @@ static char *ms_mc_login(const char *xsts_json) {
 }
 
 // Step 6: 获取 Minecraft Profile
+// 返回 1 = 取到档案，0 = 服务端确实没有档案（404），-1 = 其它失败（网络/401/5xx）。
+// 404 是「账号还没有 Java 档案」的正常业务状态，不能和网络故障混为一谈。
 static int ms_profile(const char *mc_token, char *uuid_out, size_t uuid_sz,
-                      char *name_out, size_t name_sz) {
+                      char *name_out, size_t name_sz, int *status_out) {
+  int status = 0;
   char *ah = NULL;
   asprintf(&ah, "Authorization: Bearer %s", mc_token);
-  if (!ah)
-    return 0;
-  char *resp = account_http_fetch("https://api.minecraftservices.com/minecraft/profile",
-                          NULL, ah, "application/json");
-  free(ah);
-  if (!resp)
-    return 0;
-  cJSON *j = cJSON_Parse(resp);
-  free(resp);
-  if (!j)
-    return 0;
-  cJSON *id = cJSON_GetObjectItem(j, "id");
-  cJSON *name = cJSON_GetObjectItem(j, "name");
-  int ok = 0;
-  if (id && name && cJSON_IsString(id) && cJSON_IsString(name)) {
-    strncpy(uuid_out, id->valuestring, uuid_sz - 1);
-    uuid_out[uuid_sz - 1] = '\0';
-    strncpy(name_out, name->valuestring, name_sz - 1);
-    name_out[name_sz - 1] = '\0';
-    ok = 1;
+  if (!ah) {
+    if (status_out)
+      *status_out = 0;
+    return -1;
   }
-  cJSON_Delete(j);
-  return ok;
+  char *resp = account_http_fetch("https://api.minecraftservices.com/minecraft/profile",
+                          NULL, ah, "application/json", &status);
+  free(ah);
+  if (status_out)
+    *status_out = status;
+  cJSON *j = resp ? cJSON_Parse(resp) : NULL;
+  free(resp);
+  int ok = 0;
+  if (j) {
+    cJSON *id = cJSON_GetObjectItem(j, "id");
+    cJSON *name = cJSON_GetObjectItem(j, "name");
+    if (id && name && cJSON_IsString(id) && cJSON_IsString(name)) {
+      strncpy(uuid_out, id->valuestring, uuid_sz - 1);
+      uuid_out[uuid_sz - 1] = '\0';
+      strncpy(name_out, name->valuestring, name_sz - 1);
+      name_out[name_sz - 1] = '\0';
+      ok = 1;
+    }
+    cJSON_Delete(j);
+  }
+  if (ok)
+    return 1;
+  return status == 404 ? 0 : -1;
 }
 
 /* ── Microsoft Device Code 请求 ── */
 static char *ms_device_code_req(char **user_code_out, char **verify_uri_out,
-                                int *interval_out, int *expires_out) {
+                                int *interval_out, int *expires_out,
+                                int *status_out) {
   char *post = NULL;
   asprintf(&post, "client_id=%s&scope=%s&response_type=device_code",
            MICROSOFT_CLIENT_ID, MS_SCOPE);
   if (!post)
     return NULL;
+  int status = 0;
   char *resp = account_http_fetch(MS_DEVICECODE_URL, post, NULL,
-                          "application/x-www-form-urlencoded");
+                          "application/x-www-form-urlencoded", &status);
   free(post);
+  if (status_out)
+    *status_out = status;
   if (!resp)
     return NULL;
 
@@ -260,21 +317,28 @@ static char *ms_device_code_req(char **user_code_out, char **verify_uri_out,
 }
 
 /* ── Minecraft 正版拥有权检查 ── */
-static int ms_check_ownership(const char *mc_token) {
+// 返回 1 = 拥有 Java 版，0 = 确认不拥有，-1 = 查询失败（网络 / 非 200）
+static int ms_check_ownership(const char *mc_token, int *status_out) {
   char *auth = NULL;
   asprintf(&auth, "Authorization: Bearer %s", mc_token);
   if (!auth)
-    return 0;
+    return -1;
 
-  char *resp = account_http_fetch(MS_ENTITLEMENTS_URL, NULL, auth, "application/json");
+  int status = 0;
+  char *resp = account_http_fetch(MS_ENTITLEMENTS_URL, NULL, auth, "application/json",
+                                  &status);
   free(auth);
-  if (!resp)
-    return 0;
+  if (status_out)
+    *status_out = status;
+  if (status != 200) {
+    free(resp);
+    return -1;
+  }
 
-  cJSON *j = cJSON_Parse(resp);
+  cJSON *j = resp ? cJSON_Parse(resp) : NULL;
   free(resp);
   if (!j)
-    return 0;
+    return -1;
 
   int owns = 0;
   cJSON *items = cJSON_GetObjectItem(j, "items");
@@ -309,7 +373,7 @@ static cJSON *ygg_auth(const char *server, const char *email,
            email, password);
   if (!post)
     return NULL;
-  char *resp = account_http_fetch(server, post, NULL, "application/json");
+  char *resp = account_http_fetch(server, post, NULL, "application/json", NULL);
   free(post);
   if (!resp)
     return NULL;
@@ -420,10 +484,13 @@ static int ms_full_login(char *name_out, size_t name_sz, char *uuid_out,
 
   char *user_code = NULL, *verify_uri = NULL;
   int interval = 5, expires = 900;
+  int status = 0;
+  char sbuf[32];
   char *device_code =
-      ms_device_code_req(&user_code, &verify_uri, &interval, &expires);
+      ms_device_code_req(&user_code, &verify_uri, &interval, &expires, &status);
   if (!device_code) {
-    mvprintw(7, 4, "Cannot connect to Microsoft. Check your network.");
+    mvprintw(7, 4, "Cannot request device code (%s).",
+             http_status_text(status, sbuf, sizeof(sbuf)));
     mvprintw(9, 4, "Press any key to return...");
     refresh();
     getch();
@@ -462,7 +529,7 @@ static int ms_full_login(char *name_out, size_t name_sz, char *uuid_out,
       break;
 
     char *resp = account_http_fetch(MS_TOKEN_URL, post, NULL,
-                            "application/x-www-form-urlencoded");
+                            "application/x-www-form-urlencoded", NULL);
     free(post);
     poll_attempts++;
 
@@ -529,56 +596,58 @@ static int ms_full_login(char *name_out, size_t name_sz, char *uuid_out,
   mvprintw(row - 2, 4, "Approved. Authenticating with Xbox Live...");
   refresh();
 
-  char *xbl_token = ms_xbox_auth(access_token);
+  char *xbl_token = ms_xbox_auth(access_token, &status);
   if (!xbl_token) {
-    mvprintw(row - 2, 4, "Xbox Live authentication failed.");
+    mvprintw(row - 2, 4, "Xbox Live login failed (%s).",
+             http_status_text(status, sbuf, sizeof(sbuf)));
     goto fail_with_at;
   }
 
   mvprintw(row - 2, 4, "Approved. Authenticating with XSTS...");
   refresh();
 
-  char *xsts_json = ms_xsts_auth(xbl_token);
+  long xerr = 0;
+  char *xsts_json = ms_xsts_auth(xbl_token, &status, &xerr);
   free(xbl_token);
   if (!xsts_json) {
-    mvprintw(row - 2, 4, "XSTS authorization failed.");
-    goto fail_with_at;
-  }
-
-  cJSON *xsts_j = cJSON_Parse(xsts_json);
-  if (xsts_j) {
-    cJSON *xerr = cJSON_GetObjectItem(xsts_j, "XErr");
     if (xerr) {
-      long code = xerr->valuedouble;
       const char *msg = "Unknown Xbox error.";
-      if (code == 2148916227)
+      if (xerr == 2148916227)
         msg = "Account is banned from Xbox.";
-      else if (code == 2148916233)
+      else if (xerr == 2148916233)
         msg = "No Xbox account.";
-      else if (code == 2148916238)
+      else if (xerr == 2148916238)
         msg = "Child account needs parental consent.";
-      mvprintw(row - 2, 4, "%s (XErr: %ld)", msg, code);
-      cJSON_Delete(xsts_j);
-      free(xsts_json);
-      goto fail_with_at;
+      mvprintw(row - 2, 4, "%s (XErr: %ld)", msg, xerr);
+    } else {
+      mvprintw(row - 2, 4, "XSTS authorization failed (%s).",
+               http_status_text(status, sbuf, sizeof(sbuf)));
     }
-    cJSON_Delete(xsts_j);
+    goto fail_with_at;
   }
 
   mvprintw(row - 2, 4, "Approved. Authenticating with Minecraft...");
   refresh();
 
-  char *mc_token = ms_mc_login(xsts_json);
+  char *mc_token = ms_mc_login(xsts_json, &status);
   free(xsts_json);
   if (!mc_token) {
-    mvprintw(row - 2, 4, "Minecraft authentication failed.");
+    mvprintw(row - 2, 4, "Minecraft login failed (%s).",
+             http_status_text(status, sbuf, sizeof(sbuf)));
     goto fail_with_at;
   }
 
   mvprintw(row - 2, 4, "Approved. Checking game license...");
   refresh();
 
-  if (!ms_check_ownership(mc_token)) {
+  int owns = ms_check_ownership(mc_token, &status);
+  if (owns < 0) {
+    mvprintw(row - 2, 4, "Cannot check game license (%s).",
+             http_status_text(status, sbuf, sizeof(sbuf)));
+    free(mc_token);
+    goto fail_with_at;
+  }
+  if (!owns) {
     mvprintw(row - 2, 4,
              "This Microsoft account does not own Minecraft Java Edition.");
     free(mc_token);
@@ -589,15 +658,33 @@ static int ms_full_login(char *name_out, size_t name_sz, char *uuid_out,
   refresh();
 
   char ms_uuid[64] = {0}, ms_name[32] = {0};
-  if (!ms_profile(mc_token, ms_uuid, sizeof(ms_uuid), ms_name,
-                  sizeof(ms_name))) {
-    mvprintw(row - 2, 4,
-             "No Minecraft profile. If using Game Pass, log into the"
-             " official launcher first.");
+  int prof = ms_profile(mc_token, ms_uuid, sizeof(ms_uuid), ms_name,
+                        sizeof(ms_name), &status);
+  if (prof != 1) {
+    if (prof == 0) {
+      // 拥有授权但没建档案：这是账号侧状态，不要报成网络错误
+      mvprintw(row - 3, 4,
+               "This account owns Java Edition but has no Java profile yet.");
+      mvprintw(row - 2, 4,
+               "Start Java Edition once in the official launcher to create it.");
+    } else if (status == 401) {
+      mvprintw(row - 2, 4,
+               "Minecraft session expired (HTTP 401). Please log in again.");
+    } else {
+      mvprintw(row - 2, 4, "Cannot load Minecraft profile (%s).",
+               http_status_text(status, sbuf, sizeof(sbuf)));
+    }
     free(mc_token);
     goto fail_with_at;
   }
 
+  // MC access token 是约 1078 字节的 JWT，存不下就必须报错，不能静默截断
+  if (strlen(mc_token) >= mt_sz) {
+    mvprintw(row - 2, 4, "Minecraft token too long to store (%zu bytes).",
+             strlen(mc_token));
+    free(mc_token);
+    goto fail_with_at;
+  }
   strncpy(name_out, ms_name, name_sz - 1);
   name_out[name_sz - 1] = '\0';
   strncpy(uuid_out, ms_uuid, uuid_sz - 1);
@@ -636,7 +723,8 @@ static int ms_refresh(const char *refresh_token, char *mc_token_out,
     return 0;
 
   char *resp =
-      account_http_fetch(MS_TOKEN_URL, post, NULL, "application/x-www-form-urlencoded");
+      account_http_fetch(MS_TOKEN_URL, post, NULL,
+                         "application/x-www-form-urlencoded", NULL);
   free(post);
   if (!resp)
     return 0;
@@ -654,17 +742,17 @@ static int ms_refresh(const char *refresh_token, char *mc_token_out,
   char *ms_access = strdup(at->valuestring);
   cJSON_Delete(j);
 
-  char *xbl_token = ms_xbox_auth(ms_access);
+  char *xbl_token = ms_xbox_auth(ms_access, NULL);
   free(ms_access);
   if (!xbl_token)
     return 0;
 
-  char *xsts_json = ms_xsts_auth(xbl_token);
+  char *xsts_json = ms_xsts_auth(xbl_token, NULL, NULL);
   free(xbl_token);
   if (!xsts_json)
     return 0;
 
-  char *mc_token = ms_mc_login(xsts_json);
+  char *mc_token = ms_mc_login(xsts_json, NULL);
   free(xsts_json);
   if (!mc_token)
     return 0;
@@ -687,7 +775,8 @@ static void ygg_refresh_token(AccountInfo *a) {
   char validate_url[512];
   snprintf(validate_url, sizeof(validate_url), "%s/authserver/validate",
            a->auth_server);
-  char *v_resp = account_http_fetch(validate_url, vp, NULL, "application/json");
+  char *v_resp =
+      account_http_fetch(validate_url, vp, NULL, "application/json", NULL);
   free(vp);
   if (v_resp) {
     free(v_resp);
@@ -703,7 +792,8 @@ static void ygg_refresh_token(AccountInfo *a) {
   char refresh_url[512];
   snprintf(refresh_url, sizeof(refresh_url), "%s/authserver/refresh",
            a->auth_server);
-  char *r_resp = account_http_fetch(refresh_url, rp, NULL, "application/json");
+  char *r_resp =
+      account_http_fetch(refresh_url, rp, NULL, "application/json", NULL);
   free(rp);
   if (!r_resp)
     return;
@@ -814,7 +904,7 @@ void account_refresh_token(AccountInfo *a) {
   if (strcmp(a->type, "microsoft") == 0) {
     if (!a->refresh_token[0])
       return;
-    char new_token[512] = {0};
+    char new_token[2048] = {0};
     if (ms_refresh(a->refresh_token, new_token, sizeof(new_token))) {
       strncpy(a->access_token, new_token, sizeof(a->access_token) - 1);
       a->access_token[sizeof(a->access_token) - 1] = '\0';
@@ -893,7 +983,7 @@ static void new_account_popup(AccountState *state) {
   if (sel == 0) {
     // Microsoft Device Code 登录
     char ms_uuid[64] = {0}, ms_name[32] = {0};
-    char ms_mc_token[512] = {0}, ms_refresh[512] = {0};
+    char ms_mc_token[2048] = {0}, ms_refresh[1024] = {0};
 
     if (!ms_full_login(ms_name, sizeof(ms_name), ms_uuid, sizeof(ms_uuid),
                        ms_mc_token, sizeof(ms_mc_token), ms_refresh,
@@ -1016,7 +1106,7 @@ static void new_account_popup(AccountState *state) {
     if (email[0] == '\0' || password[0] == '\0')
       return;
 
-    char ls_uuid[64] = {0}, ls_name[32] = {0}, ls_token[512] = {0};
+    char ls_uuid[64] = {0}, ls_name[32] = {0}, ls_token[2048] = {0};
     if (!ygg_login(LITTLESKIN_AUTH, email, password, ls_uuid, sizeof(ls_uuid),
                    ls_name, sizeof(ls_name), ls_token, sizeof(ls_token))) {
       clear();
@@ -1082,7 +1172,7 @@ static void new_account_popup(AccountState *state) {
     if (server_url[0] == '\0' || email[0] == '\0' || password[0] == '\0')
       return;
 
-    char yu_uuid[64] = {0}, yu_name[32] = {0}, yu_token[512] = {0};
+    char yu_uuid[64] = {0}, yu_name[32] = {0}, yu_token[2048] = {0};
     if (!ygg_login(server_url, email, password, yu_uuid, sizeof(yu_uuid),
                    yu_name, sizeof(yu_name), yu_token, sizeof(yu_token))) {
       clear();

@@ -21,6 +21,8 @@ typedef struct {
   int progress_bar;              // 1 = 传 -# 且不传 -s
   int no_follow_redirects;       // 1 = 不传 -L
   volatile sig_atomic_t *cancel; // 非 NULL 时每 100ms 轮询
+  // 仅内存请求用：非 NULL 时写入 HTTP 状态码，0 表示网络层失败（DNS/超时/连不上）
+  int *status_out;
 } HttpOpts;
 
 char *http_get_memory(const char *url, const char *content_type,
