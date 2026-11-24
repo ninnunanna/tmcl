@@ -221,6 +221,7 @@ void xxx_page(int ch, int *middlep, XxxState *state) {
 
 ## 开发流程
 
+仔细思考，一步一步来，确保项目稳步推进。
 1. **讨论** — 用中文谈需求、方案与优先级，有分歧先对齐再动手。
 2. **写计划** — 计划落到 `devlog/TODO.md`，写成可勾选清单，注明要改的文件与验证方式。
 3. **实现** — 小步修改，每步 `make` 验证。
@@ -229,9 +230,10 @@ void xxx_page(int ch, int *middlep, XxxState *state) {
 
 ## Git 与提交
 
-- **不要自行 commit/push**，等用户明确指示；用户审查后才合并。
+- **不要自行 commit/push** 主分支，等用户明确指示；用户审查后才合并。
 - 前缀：`feat:` / `fix:` / `refactor:` / `docs:`；摘要行 ≤72 字符，正文说明改了什么、为什么。
 - 功能在特性分支开发（如 `forge/neoforge`），稳定后合入 `main`。
+- 在修重大 bug 或开发新特性时，可以自行创建新分支，在新分支中可以自行 commit ，但是不能 push 或合并到主分支。用户审查后合并。
 - 许可证 GPLv3，所有贡献必须保持 GPL 兼容。
 
 ## 其他
