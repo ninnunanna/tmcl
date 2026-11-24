@@ -86,7 +86,7 @@
 
 ## V1 — Version Config 子页面 ✅
 
-详见 `docs/specs/version-config.md`
+详见 `docs/version-config.md`
 
 - [x] VersionInfo 新增 java_override / memory_override / jvm_args_extra
 - [x] 读取/写入 `<version_dir>/tmcl.json`
@@ -138,6 +138,20 @@ NeoForge 是 Forge 的后继者（社区分裂产物），启动机制与 Forge 
 - [x] `pick_version_java_path()` 选择器：Global (全局值) / auto / Detected / User added
 - [x] 版本配置页 Java / Memory 行显示 `global: <值>`
 - [ ] 选择器改为与 Config 页 `change_java_path` 共享实现（目前是 version.c 内的精简副本）
+
+---
+
+## CLI 输出规范化（规范已定，待实施）
+
+统一成 `==>` / ` =>` / ` ->` 三级结构，只染箭头 + 加粗关键信息。完整规范见
+`docs/cli-output-style.md`。改造范围：7 个文件 131 处 `printf`。
+
+- [ ] 新增 `src/common/log.{c,h}`：`log_task` / `log_step` / `log_phase` / `log_sub` / `log_note` / `log_item`，`isatty` + `NO_COLOR` 降级，互斥锁 + 单次 `fwrite` 保证线程安全
+- [ ] `Makefile` 的 `SRC` 加入 `src/common/log.c`
+- [ ] `forge_modern.c` / `forge_legacy.c`（54 处）：换成新文案，删掉 `pre-selected` / `Selected` 这类 TUI 已选信息的重复打印
+- [ ] `install_fetch.c`（11 处）：逐项行改 `(n/total) label`，去掉 `OK`，失败行尾加红 `FAIL`
+- [ ] `install_vanilla.c`（16 处）、`version.c`（27 处，含启动与 check&complete）、`mod_version_page.c`（4 处）
+- [ ] 验证：`make clean && make` 0 warning；`./tmcl > /tmp/out.txt` 确认无 ANSI 残留；真终端跑一遍安装 + 启动
 
 ---
 

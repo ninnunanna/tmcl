@@ -219,6 +219,29 @@ void xxx_page(int ch, int *middlep, XxxState *state) {
 - **无 i18n**：所有界面文案是英文硬编码在 C 字符串里，注释才是中文；本地化（中文本地化）在 `devlog/TODO.md` 待排期。
 - 版本级 `memory` 的 UI 已校验（512–32768 / `auto` / `global`），但 `begin_version` 仍用 `atoi()` 读 JSON：手改成 `abc` 会得到 `-Xmx0m`。全局 `memory` 只有 `strtol` 纯数字校验，没有上下限。
 
+## 文档
+
+按**读者**分目录，写之前先想清楚给谁看：
+
+| 目录 | 读者 | 放什么 | 是否入库 |
+|------|------|--------|----------|
+| `docs/` | 人 | 可读的设计与规范，写完还会反复查 | 是 |
+| `superpowers/` | AI | 计划、设计草稿、探索记录 | 否（已 `.gitignore`） |
+| `devlog/` | 人 | `TODO.md` 待办清单、`CHANGELOG.md` 变更记录 | 是 |
+
+### `docs/` 索引
+
+新增文档**必须在下表登记**，否则等于没写。
+
+| 文件 | 内容 |
+|------|------|
+| [account-system.md](docs/account-system.md) | 账户系统：四种登录类型、token 刷新链、离线 UUID v3、`accounts.json` 格式 |
+| [cli-output-style.md](docs/cli-output-style.md) | CLI/日志输出规范：`==>` / ` =>` / ` ->` 三级结构、配色、线程安全 — **已定稿，待实施** |
+| [version-config.md](docs/version-config.md) | 版本级配置：`java_path` 三态与优先级、memory 校验、JVM Args、子页布局与 Java 选择器 |
+
+写 `docs/` 的规矩：中文、结论先行、给出可执行的清单；规范类文档开头标实施状态
+（草案 / 已定稿待实施 / 已实施）。
+
 ## 开发流程
 
 仔细思考，一步一步来，确保项目稳步推进。
