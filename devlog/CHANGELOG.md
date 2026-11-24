@@ -31,7 +31,9 @@
 - ✅ 真实 LittleSkin 账号实测：未绑定令牌 `refresh` 带 `{"id","name"}` 返回 200，
   新令牌 `validate` 返回 204；随后 `accounts.json` 里的 ninnu 账户刷新返回 1
 - ✅ `make clean && make` 0 warning
-- ⬜ 用户重新登录一次 LittleSkin 账户后启动，确认不再打印刷新警告
+- ✅ 用户重登后启动无警告（21:42）：`accounts.json` 里令牌已是绑定态
+  （JWT `selectedProfile` 有值、`validate` 204），启动 Juice-26.3 成功
+  （日志 `Setting user: ninnu`）
 
 
 ## 2026-11-24 — Yggdrasil clientToken 持久化（LittleSkin 刷新）
@@ -67,8 +69,8 @@
 - ✅ 真实 `accounts.json` 副本走查：3 个 LittleSkin 老账户（511 字节截断 token、无 client_token）
   返回 0（会触发启动警告），离线账户与 Microsoft 账户返回 1
 - ✅ `make clean && make` 0 warning
-- ⬜ LittleSkin 真实账号重新登录一次，确认 `accounts.json` 写入 `client_token` 且过期后能
-  自动刷新（需要账号密码，本次未执行）
+- ✅ 用户重登一次后 `accounts.json` 写入完整 token（1155 字节）与新的 `client_token`，
+  刷新返回 1（同一轮验证，见上一条）
 
 
 ## 2026-11-24 — Microsoft 登录诊断 + access_token 截断修复

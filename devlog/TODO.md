@@ -32,7 +32,8 @@
 - [x] `ygg_take_token()`：统一取令牌并做超长检查
 - [x] 假服务端 `@unbound` 模式 + 7 项新断言（共 24 项）
 - [x] `make clean && make` 0 warning
-- [ ] 用户重新登录 LittleSkin 账户后启动，确认不再出现刷新警告
+- [x] 用户重登后启动无警告（2026-11-24 21:42 实测：令牌 `selectedProfile` 已绑定、
+      `validate` 204，启动成功）
 
 ## Yggdrasil clientToken 持久化（2026-11-24，已实施）
 
@@ -47,7 +48,7 @@
 - [x] `begin_version()` 在刷新被拒时提示重新登录
 - [x] `ygg_auth()` 改用 cJSON 拼请求体（密码含引号/反斜杠不再拼坏 JSON）
 - [x] 验证：假 Yggdrasil 服务端 16 项断言全过 + `make clean && make` 0 warning
-- [ ] LittleSkin 真实账号重新登录一次，确认能自动刷新（待用户验证）
+- [x] LittleSkin 真实账号重登一次，`accounts.json` 写入完整 token 与 `client_token`，刷新返回 1
 
 ## 警告清零（-Wall 0 warning 目标）
 
