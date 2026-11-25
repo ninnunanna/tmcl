@@ -5,6 +5,7 @@
 #include "../mod/mod.h"
 #include "common/http.h"
 #include "common/json.h"
+#include "common/log.h"
 #include "install.h"
 #include <cjson/cJSON.h>
 #include <dirent.h>
@@ -537,6 +538,9 @@ void begin_version(VersionState *state, ConfigState *ConfigState) {
   const char *vname = state->versions[idx].name;
   const char *inh = state->versions[idx].inheritsFrom;
 
+  log_task(LOG_INFO, "Launching " B("%s") " (%s)", vname,
+           state->versions[idx].modloader);
+
   // 构建 classpath（含继承链）
   char classpath[16384];
   strcpy(classpath, classpath_from_json(state, mcdir));
@@ -603,9 +607,10 @@ void begin_version(VersionState *state, ConfigState *ConfigState) {
       g_account_state ? account_get_selected(g_account_state) : NULL;
   if (acct && !account_refresh_token(acct)) {
     // 服务端明确拒绝刷新：离线模式仍能进游戏，但联机验证会失败
-    printf("  Account: could not refresh token for %s; re-login in the Account "
-           "page if multiplayer auth fails.\n",
-           acct->username);
+    log_phase(LOG_WARN,
+              "warning: could not refresh token for " B("%s") "; re-login in "
+              "the Account page if multiplayer auth fails",
+              acct->username);
   }
   const char *uname = acct ? acct->username : "Player";
   const char *uuid_str =
@@ -653,7 +658,7 @@ void begin_version(VersionState *state, ConfigState *ConfigState) {
         remove(injector_path);
     }
     if (need_dl) {
-      printf("Downloading authlib-injector...\n");
+      log_step(LOG_INFO, "Downloading authlib-injector");
       // 先通过 API 获取真实下载 URL
       char *latest_text = http_get_memory(
           "https://authlib-injector.yushi.moe/artifact/latest.json", NULL, NULL);
@@ -700,10 +705,10 @@ void begin_version(VersionState *state, ConfigState *ConfigState) {
   if (ov[0] && strcmp(ov, "auto") != 0) {
     args[ac++] = strdup(ov);
     tofree[fc++] = args[ac - 1];
-    printf("  Java: %s (version override)\n", ov);
+    log_note("Java: " B("%s") " (version override)", ov);
   } else if (!ov[0] && strcmp(ConfigState->items[0].value, "auto") != 0) {
     args[ac++] = ConfigState->items[0].value;
-    printf("  Java: %s (global config)\n", ConfigState->items[0].value);
+    log_note("Java: " B("%s") " (global config)", ConfigState->items[0].value);
   } else {
     int jmajor = state->versions[idx].javaMajor;
     if (jmajor > 0 &&
@@ -711,13 +716,15 @@ void begin_version(VersionState *state, ConfigState *ConfigState) {
       args[ac++] = strdup(java_bin);
       tofree[fc++] = args[ac - 1];
       if (ov[0])
-        printf("  Java: %s (version override: auto, major version: %d)\n",
-               java_bin, jmajor);
+        log_note("Java: " B("%s") " (version override: auto, major version: "
+                               B("%d") ")",
+                 java_bin, jmajor);
       else
-        printf("  Java: %s (required major version: %d)\n", java_bin, jmajor);
+        log_note("Java: " B("%s") " (required major version: " B("%d") ")",
+                 java_bin, jmajor);
     } else {
       args[ac++] = "/usr/bin/java";
-      printf("  Java: /usr/bin/java (fallback)\n");
+      log_note("Java: /usr/bin/java (fallback)");
     }
   }
   args[ac++] = mem_arg;
@@ -850,11 +857,9 @@ void begin_version(VersionState *state, ConfigState *ConfigState) {
     cJSON_Delete(parent_json);
 
   // ---- 输出信息 ----
-  printf("Launching %s (%s)\n", vname, state->versions[idx].modloader);
-  printf("  Main class: %s\n", main_class);
-  printf("  Asset index: %s\n", asset_index);
-  printf("  Natives dir: %s\n", natives_dir);
-  printf("  Classpath length: %zu\n", strlen(classpath));
+  log_note("Main class: " B("%s"), main_class);
+  log_note("Asset index: " B("%s"), asset_index);
+  log_note("Natives dir: " B("%s"), natives_dir);
 
   // ---- 执行 ----
   if (chdir(gdir) != 0) {
@@ -867,7 +872,7 @@ void begin_version(VersionState *state, ConfigState *ConfigState) {
     perror("execvp failed");
     exit(1);
   } else if (pid > 0) {
-    printf("Launching Minecraft (PID: %d)...\n", pid);
+    log_note("Minecraft running (PID: " B("%d") ")", pid);
     int status;
     pid_t r;
     // SIGWINCH 等信号会中断 waitpid (EINTR)：ncurses 安装的 SIGWINCH
@@ -878,9 +883,12 @@ void begin_version(VersionState *state, ConfigState *ConfigState) {
     } while (r == -1 && errno == EINTR);
     if (r == pid) {
       if (WIFEXITED(status)) {
-        printf("Minecraft exited with code %d\n", WEXITSTATUS(status));
+        int code = WEXITSTATUS(status);
+        log_task(code == 0 ? LOG_OK : LOG_ERR,
+                 "Minecraft exited with code " B("%d"), code);
       } else if (WIFSIGNALED(status)) {
-        printf("Minecraft terminated by signal %d\n", WTERMSIG(status));
+        log_task(LOG_ERR, "ERROR: Minecraft terminated by signal " B("%d"),
+                 WTERMSIG(status));
       }
     } else {
       perror("waitpid failed");
@@ -1032,24 +1040,27 @@ void delete_version(VersionState *state, int index, ConfigState *ConfigState) {
 static void check_complete(VersionState *state, int index,
                            ConfigState *ConfigState) {
   endwin();
-  printf("\n=== Check & Complete: %s ===\n\n", state->versions[index].name);
+  log_task(LOG_INFO, "Check & Complete: " B("%s"),
+           state->versions[index].name);
 
   char *mcdir = ConfigState->items[2].value;
   char json_path[512];
   snprintf(json_path, sizeof(json_path), "%s/versions/%s/%s.json", mcdir,
            state->versions[index].name, state->versions[index].name);
 
+  int total = 0, ok = 0, missing = 0, failed = 0;
+  int scanned = 0; // JSON 是否成功解析（决定收尾行与统计行）
   cJSON *root = json_read_file(json_path);
   if (!root) {
     if (access(json_path, F_OK) != 0)
-      printf("Failed to open version JSON.\n");
+      log_step(LOG_ERR, "ERROR: failed to open version JSON");
     else
-      printf("Failed to parse version JSON.\n");
+      log_step(LOG_ERR, "ERROR: failed to parse version JSON");
     goto cc_done;
   }
+  scanned = 1;
 
   cJSON *libraries = cJSON_GetObjectItem(root, "libraries");
-  int total = 0, ok = 0, missing = 0, failed = 0;
   if (libraries && cJSON_IsArray(libraries)) {
     cJSON *lib;
     cJSON_ArrayForEach(lib, libraries) {
@@ -1118,21 +1129,21 @@ static void check_complete(VersionState *state, int index,
         ok++;
       } else {
         // 下载
-        printf("  Downloading: %s\n", lib_path);
+        const char *rel_path =
+            lib_path + strlen(mcdir) + strlen("/libraries/");
         char url[1024];
         snprintf(url, sizeof(url), "https://libraries.minecraft.net/%s",
-                 lib_path + strlen(mcdir) + strlen("/libraries/"));
+                 rel_path);
         HttpOpts opts = {0};
         opts.connect_timeout_sec = 15;
         opts.max_time_sec = 120;
-        if (http_download_file(url, lib_path, &opts) == HTTP_OK &&
-            access(lib_path, F_OK) == 0) {
-          printf("    \033[32mOK\033[0m\n");
+        int dl_ok = (http_download_file(url, lib_path, &opts) == HTTP_OK &&
+                     access(lib_path, F_OK) == 0);
+        log_item(0, 0, rel_path, !dl_ok);
+        if (dl_ok)
           missing++;
-        } else {
-          printf("    \033[31mFAIL\033[0m\n");
+        else
           failed++;
-        }
       }
     }
   }
@@ -1164,7 +1175,6 @@ static void check_complete(VersionState *state, int index,
                 a_ok++;
                 continue;
               }
-              printf("  Asset: %s\n", obj->string);
               char asset_url[1024];
               snprintf(asset_url, sizeof(asset_url),
                        "https://resources.download.minecraft.net/%s/%s", first2,
@@ -1172,18 +1182,19 @@ static void check_complete(VersionState *state, int index,
               HttpOpts opts = {0};
               opts.connect_timeout_sec = 15;
               opts.max_time_sec = 120;
-              if (http_download_file(asset_url, obj_path, &opts) == HTTP_OK &&
-                  access(obj_path, F_OK) == 0) {
-                printf("    \033[32mOK\033[0m\n");
+              int a_dl_ok =
+                  (http_download_file(asset_url, obj_path, &opts) == HTTP_OK &&
+                   access(obj_path, F_OK) == 0);
+              log_item(0, 0, obj->string, !a_dl_ok);
+              if (a_dl_ok)
                 a_dl++;
-              } else {
-                printf("    \033[31mFAIL\033[0m\n");
+              else
                 a_fail++;
-              }
             }
-            printf(
-                "\n  Assets: %d checked | %d OK | %d downloaded | %d failed\n",
-                a_total, a_ok, a_dl, a_fail);
+            log_phase(LOG_INFO,
+                      "Assets: " B("%d") " checked | " B("%d") " OK | " B("%d")
+                          " downloaded | " B("%d") " failed",
+                      a_total, a_ok, a_dl, a_fail);
             total += a_total;
             ok += a_ok;
             missing += a_dl;
@@ -1195,12 +1206,18 @@ static void check_complete(VersionState *state, int index,
   }
   cJSON_Delete(root);
 
-  printf("\n--- Total ---\n");
-  printf("Checked: %d | OK: %d | Downloaded: %d | Failed: %d\n", total, ok,
-         missing, failed);
-
 cc_done:
-  printf("\nPress Enter to return...\n");
+  // 收尾行：扫描失败或存在下载失败 → 红，否则绿
+  if (!scanned || failed > 0)
+    log_task(LOG_ERR, "ERROR: Check & Complete failed");
+  else
+    log_task(LOG_OK, "Check & Complete finished");
+  if (scanned)
+    log_note("Checked: " B("%d") " | OK: " B("%d") " | Downloaded: " B("%d")
+             " | Failed: " B("%d"),
+             total, ok, missing, failed);
+
+  printf("Press Enter to return...\n");
   while (getchar() != '\n' && !feof(stdin)) {
   }
 }
