@@ -228,6 +228,7 @@ printf("\033[1;31m => \033[0mERROR: %d file(s) failed to download\n");
 | | `\n=== Check & Complete: %s ===\n\n` | `==> Check & Complete: <b>%s</b>` |
 | | `  Downloading: %s` + `OK`/`FAIL` | 逐项结果行 |
 | | `\n--- Total ---\n` + `Checked: ...` | `==> Check & Complete finished` + 附加信息行 |
+| | 库/资源包检查（原无父级步骤行） | ` => Checking libraries` / ` => Checking assets`，各自带 `  -> Libraries: ...` / `  -> Assets: ...` 汇总 |
 | `install_vanilla.c` | 同 `forge_*` 的步骤文案 | 同上 |
 | `mod_version_page.c` | `\nSuccess!` / `\nFIELD ! you may check your network.` | 绿 `==> Download complete: <b>%s</b>` / 红 `==> ERROR: download failed: <b>%s</b>` |
 

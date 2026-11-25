@@ -24,6 +24,9 @@
 - ✅ assets 下载补回缺失的 `=> Downloading assets` 步骤行，避免
   `  -> 5149 need to download, 0 already cached` 悬空；无待下载项时改打
   `=> Assets already cached: N files`
+- ✅ `Check & Complete` 的库/资源包检查补上 `=> Checking libraries` /
+  `=> Checking assets` 步骤行与各自的汇总 `  ->` 行，逐项结果不再直接挂在
+  任务头下
 - ✅ `AGENTS.md` 补 log 模块的位置与使用约定，`devlog/TODO.md` 勾选清单
 
 ### 验证
@@ -34,6 +37,8 @@
   （pipe/pty 逐字节比对、`NO_COLOR`、`TERM=dumb`、5000 字符截断、4 线程×200 行）
 - ✅ `.superpowers/sdd/2026-11-25-cli-output/test_assets.c` 2 组断言全过
   （全部已缓存 / 缺 1 个，桩掉 `http_download_file` 不联网）
+- ✅ `.superpowers/sdd/2026-11-25-cli-output/test_check_complete.c` 4 组断言全过
+  （步骤行存在且顺序正确，全离线）
 - ⏳ 真终端走一遍启动 / 安装 / 模组下载，确认颜色与层级（待用户复验）
 
 

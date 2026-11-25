@@ -1066,6 +1066,8 @@ static void check_complete(VersionState *state, int index,
 
   cJSON *libraries = cJSON_GetObjectItem(root, "libraries");
   if (libraries && cJSON_IsArray(libraries)) {
+    log_step(LOG_INFO, "Checking libraries");
+    int lib_t0 = total, lib_o0 = ok, lib_d0 = missing, lib_f0 = failed;
     cJSON *lib;
     cJSON_ArrayForEach(lib, libraries) {
       // 简单的 rules 检查（复用已有逻辑）
@@ -1150,6 +1152,10 @@ static void check_complete(VersionState *state, int index,
           failed++;
       }
     }
+    log_phase(LOG_INFO,
+              "Libraries: " B("%d") " checked | " B("%d") " OK | " B("%d")
+                  " downloaded | " B("%d") " failed",
+              total - lib_t0, ok - lib_o0, missing - lib_d0, failed - lib_f0);
   }
   // ---- 检查 assets ----
   cJSON *assetIndex = cJSON_GetObjectItem(root, "assetIndex");
@@ -1163,6 +1169,7 @@ static void check_complete(VersionState *state, int index,
       if (ai_root) {
           cJSON *objects = cJSON_GetObjectItem(ai_root, "objects");
           if (objects && cJSON_IsObject(objects)) {
+            log_step(LOG_INFO, "Checking assets");
             int a_total = 0, a_ok = 0, a_dl = 0, a_fail = 0;
             cJSON *obj;
             cJSON_ArrayForEach(obj, objects) {
