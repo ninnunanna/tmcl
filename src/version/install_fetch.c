@@ -37,7 +37,7 @@ int dl_one(const char *url, const char *dest, const char *label) {
   opts.connect_timeout_sec = 15;
   opts.max_time_sec = 120;
   opts.fail_on_http_error = 1;
-  opts.show_error = 1;
+  // 并行下载时 curl 的 stderr 会和别的线程日志交错，失败统一由调用方打 FAIL
   opts.cancel = &g_cancel;
 
   HttpResult r = http_download_file(url, dest, &opts);

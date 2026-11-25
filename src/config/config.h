@@ -2,7 +2,7 @@
 #define CONFIG_H
 
 #include <ncurses.h>
-//"java_path", "memory", "game_dir", "jvm_args",  "download_cource",
+//"java_path", "memory", "game_dir", "jvm_args",  "download_source",
 //"mod_source", "pinned_version", "last_play"
 // 配置项结构
 typedef struct {

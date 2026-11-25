@@ -212,6 +212,6 @@ NeoForge 是 Forge 的后继者（社区分裂产物），启动机制与 Forge 
 - [ ] 下载进度条：安装与模组下载期间只有 `printf` 文本日志，没有单行刷新进度
 - [ ] 文件 SHA1 校验：manifest 里已有 sha1，目前只校验 PK 魔数与文件存在性
 - [ ] 资源包 / 光影包管理（对应 `resourcepacks/`、`shaderpacks/`）
-- [x] BMCLAPI 下载源接线：HTTP 层官方优先、失败重试镜像（2026-11-25，见 `docs/bmclapi-mirror.md`）
+- [x] BMCLAPI 下载源接线：`download_source=BMCLAPI` 时优先镜像、失败回退官方（2026-11-25，见 `docs/bmclapi-mirror.md`）
 - [ ] quilt 加载器：安装器与 `init_versions` 不认 quilt，目前只作为模组筛选条件存在
 - [ ] 版本级 `memory` 输入校验：现在走 `atoi()`，填 `abc` 会得到 `-Xmx0m`（全局有 `strtol` 校验）

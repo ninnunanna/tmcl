@@ -1,5 +1,35 @@
 # TMCL 开发日志
 
+## 2026-11-25 — 下载源按配置选择，配置项改名为 download_source
+
+分支 `feat/bmclapi-mirror`。
+
+### 问题
+- `download_cource` 名字拼写有误，语义也是「官方优先、失败回退镜像」：选了
+  BMCLAPI 仍然先连官方，官方不可达时每个文件都要先等一次连接超时（实测安装
+  NeoForge 时有几十个库，日志里满屏 `curl: (28)`）
+- 并行下载时 curl 的 stderr 直接写终端，和多线程日志交错
+- Forge/NeoForge 安装把 `install_profile.json` 与 `versionInfo` 的 libraries
+  都登记进任务队列，两者 27 个库几乎完全重叠，同一批文件下载两遍
+
+### 变更
+- ✅ 配置项改名 `download_cource` → `download_source`；启动读到旧键会自动迁移
+  并重写配置文件（`config_init`）
+- ✅ `src/common/http.c`：`download_source=BMCLAPI` 时先请求镜像地址，镜像没有
+  对应端点或请求失败再回退官方；内存请求的空响应也视作失败回退
+- ✅ `src/common/mirror.c`：资源索引（纯数字文件名）不映射，避免必定 404 的请求
+- ✅ `src/version/install_fetch.c`：`dl_one` 不再传 `--show-error`，curl 的
+  stderr 不再混进日志，失败统一由 `log_item` 打 `FAIL`
+- ✅ `src/version/forge_modern.c`：下载任务按 `dest` 去重（`dedupe_tasks`）
+- ✅ `docs/bmclapi-mirror.md` 升到 v2，改为「镜像优先」语义
+
+### 验证
+- `test_mirror.c` 13 组断言、`test_http_mirror.c` 5 组场景（关闭镜像 / 镜像
+  优先 / 镜像失败回退官方 / 不可映射 URL / 内存空响应回退）、
+  `test_config_migrate.c` 旧键迁移，全部通过
+- `make clean && make` 0 warning 0 error
+
+
 ## 2026-11-25 — 拉取 loader 版本时停留在 modloader 选择页
 
 分支 `feat/bmclapi-mirror`。

@@ -54,8 +54,8 @@ static int rewrite_manifest(const char *url, char *out, size_t out_size) {
 
 // https://piston-meta.mojang.com/v1/packages/<sha>/<version>.json
 //   → https://bmclapi2.bangbang93.com/version/<version>/json
-// 注意：资源索引（<数字>.json）也走这个路径格式，镜像没有对应端点，重试会
-// 404；只有在官方 URL 失败时才会走到这里，因此不会影响正常安装。
+// 资源索引（<数字>.json）也走这个路径格式，但镜像没有对应端点，靠下面的
+// 纯数字判断跳过，避免把索引请求导向一个必定 404 的地址。
 static int rewrite_version_json(const char *url, char *out, size_t out_size) {
   const char *prefix = "https://piston-meta.mojang.com/v1/packages/";
   if (!starts_with(url, prefix))
@@ -71,6 +71,14 @@ static int rewrite_version_json(const char *url, char *out, size_t out_size) {
   if (dot != NULL && strcmp(dot, ".json") == 0)
     *dot = '\0';
   if (name[0] == '\0')
+    return 0;
+
+  // 纯数字 = 资源索引（如 5.json），镜像没有这个端点，不映射
+  int all_digits = 1;
+  for (const char *p = name; *p; p++)
+    if (*p < '0' || *p > '9')
+      all_digits = 0;
+  if (all_digits)
     return 0;
 
   int len = snprintf(out, out_size, "%s/version/%s/json", BMCLAPI_BASE, name);

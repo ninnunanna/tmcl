@@ -22,8 +22,29 @@ char g_mc_version[64];
 
 // ======================== Forge/NeoForge 安装主函数 ========================
 //
-// 这里的 URL 全部写官方 Maven；download_cource=BMCLAPI 时由
-// src/common/http.c 在失败后自动重试镜像，见 docs/bmclapi-mirror.md。
+// 这里的 URL 全部写官方 Maven；download_source=BMCLAPI 时由
+// src/common/http.c 优先改写为镜像地址，见 docs/bmclapi-mirror.md。
+
+// 同一个目标文件可能被多个来源重复登记（比如 install_profile 的 libraries
+// 与 versionInfo 的 libraries 几乎完全重叠）。按 dest 去重，保留先登记的。
+static int dedupe_tasks(DlTask *tasks, int count) {
+  int out = 0;
+  for (int i = 0; i < count; i++) {
+    int dup = 0;
+    for (int j = 0; j < out; j++) {
+      if (strcmp(tasks[i].dest, tasks[j].dest) == 0) {
+        dup = 1;
+        break;
+      }
+    }
+    if (!dup) {
+      if (out != i)
+        tasks[out] = tasks[i];
+      out++;
+    }
+  }
+  return out;
+}
 void do_forge_install(ConfigState *cstate, const char *mc_version,
                       const char *vanilla_url, const char *custom_name,
                       const char *modloader, const char *type,
@@ -323,6 +344,7 @@ void do_forge_install(ConfigState *cstate, const char *mc_version,
   }
 
   // ---- Phase 4: 并行下载所有文件 ----
+  tcount = dedupe_tasks(tasks, tcount);
   log_step(LOG_INFO, "Downloading " B("%d") " libraries", tcount);
   dl_parallel(tasks, tcount, 8);
 

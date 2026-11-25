@@ -16,8 +16,8 @@ void change_config(ConfigState *state);
 void config_from_json(cJSON *json, ConfigState *state);
 static int detect_memory_mb(void);
 
-// download_cource 是第 4 项（下标 4）。http 层用这个开关决定官方 URL 失败后
-// 是否重试 BMCLAPI 镜像。
+// download_source 是第 4 项（下标 4）。http 层用这个开关决定请求镜像还是官方
+// 地址（Official = 只走官方，BMCLAPI = 优先镜像、失败回退官方）。
 static void sync_mirror(const ConfigState *state) {
   mirror_set_enabled(strcmp(state->items[4].value, "BMCLAPI") == 0);
 }
@@ -47,7 +47,7 @@ void config_init(ConfigState *state) {
   char game_dir[2048];
   snprintf(game_dir, sizeof(game_dir), "%s/.minecraft", home_dir);
   char *keys[] = {"java_path",      "memory",          "game_dir",
-                  "jvm_args",       "download_cource", "mod_source",
+                  "jvm_args",       "download_source", "mod_source",
                   "lib_threads",    "ast_threads",     "isolate",
                   "pinned_version", "last_play"};
   char *default_values[] = {"auto",     "auto",       game_dir, "",
@@ -73,11 +73,26 @@ void config_init(ConfigState *state) {
     }
     need_write = 1;
   } else {
+    // 兼容旧键名：download_cource 是拼写错误，读到后迁移成 download_source
+    int source_migrated = 0;
+    if (cJSON_GetObjectItem(root, "download_source") == NULL) {
+      cJSON *legacy = cJSON_GetObjectItem(root, "download_cource");
+      if (legacy != NULL && cJSON_IsString(legacy) && legacy->valuestring) {
+        strncpy(state->items[4].value, legacy->valuestring,
+                sizeof(state->items[4].value) - 1);
+        state->items[4].value[sizeof(state->items[4].value) - 1] = '\0';
+        source_migrated = 1;
+        need_write = 1;
+      }
+    }
+
     // 从 cJSON 对象创建配置结构体
     // 从 JSON 提取值
     for (int i = 0; i < state->item_count; i++) {
+      if (i == 4 && source_migrated)
+        continue;
       cJSON *item = cJSON_GetObjectItem(root, keys[i]);
-      if (item == NULL) {
+      if (item == NULL || !cJSON_IsString(item) || !item->valuestring) {
         strcpy(state->items[i].value, default_values[i]);
         need_write = 1;
       } else {
@@ -630,8 +645,8 @@ void change_config(ConfigState *state) {
     curs_set(0);
     clear();
 
-  } else if (strcmp(key, "download_cource") == 0) {
-    // ---- download_cource：Official / BMCLAPI 选择器 ----
+  } else if (strcmp(key, "download_source") == 0) {
+    // ---- download_source：Official / BMCLAPI 选择器 ----
     const char *opts[] = {"Official", "BMCLAPI"};
     int sel = (strcmp(state->items[idx].value, "BMCLAPI") == 0) ? 1 : 0;
     while (1) {

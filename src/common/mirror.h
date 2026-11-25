@@ -3,8 +3,8 @@
 
 #include <stddef.h>
 
-// BMCLAPI 镜像：默认关闭，由全局配置 download_cource 打开（见 config.c）。
-// 策略是「官方优先」：http 层先请求原始 URL，失败后再按本模块的映射重试镜像。
+// BMCLAPI 镜像：默认关闭，由全局配置 download_source 打开（见 config.c）。
+// 策略是「镜像优先」：http 层先按本模块的映射请求镜像，失败后再请求原始 URL。
 // 镜像只覆盖 URL 可静态映射的资源；账号 API、Modrinth/CurseForge 等不在此列。
 
 void mirror_set_enabled(int on);
