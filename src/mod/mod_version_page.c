@@ -1,6 +1,7 @@
 #include "mod_version_page.h"
 #include "common/http.h"
 #include "common/json.h"
+#include "common/log.h"
 #include "new_mod.h"
 #include <cjson/cJSON.h>
 #include <dirent.h>
@@ -209,13 +210,10 @@ void aaction_install(ModVersionState *state) {
   opts.progress_bar = 1;
   endwin();
   // 执行下载
-  printf("\n");
-  if (http_download_file(mv->download_url, dest, &opts) != HTTP_OK) {
-    // 处理下载失败
-    printf("\nFIELD ! you may check your network.");
-  } else {
-    printf("\nSuccess!");
-  }
+  if (http_download_file(mv->download_url, dest, &opts) != HTTP_OK)
+    log_task(LOG_ERR, "ERROR: download failed: " B("%s"), mv->filename);
+  else
+    log_task(LOG_OK, "Download complete: " B("%s"), mv->filename);
   printf("\nPress [ENTER] to return.");
   getchar();
   refresh();
