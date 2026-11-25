@@ -1,5 +1,28 @@
 # TMCL 开发日志
 
+## 2026-11-25 — 拉取 loader 版本时停留在 modloader 选择页
+
+分支 `feat/bmclapi-mirror`。
+
+### 问题
+- 在安装页选中 neoforge 并回车后，界面立刻跳回安装主页面，拉取版本的提示
+  只是画在安装页底部，用户看不到「正在选版本」的上下文
+
+### 变更
+- ✅ `src/version/install_ui.c`：把 modloader 选择页的绘制抽成
+  `show_modloader_page(sel, status)`，`pick_modloader` 与安装页的拉取流程共用
+- ✅ `src/version/install.c`：拉取 Fabric / Forge / NeoForge 版本时停在
+  modloader 选择页，只把底部提示换成 `Fetching ... versions ...`，取完再回
+  安装页重绘（失败时带红色提示）
+- ✅ `pick_modloader` / `pick_type` 的 `j/k: move  Enter: confirm  q: cancel`
+  从固定第 10 行移到屏幕最后一行
+
+### 验证
+- pty 实测（`pty.fork` + 100×30 终端）：选中 neoforge 回车后画面仍为
+  `Select mod loader:` 列表，底部显示
+  `Fetching NeoForge versions from maven.neoforged.net/releases ...`
+- `make clean && make` 0 warning 0 error
+
 ## 2026-11-25 — BMCLAPI 镜像：官方优先、失败重试
 
 分支 `feat/bmclapi-mirror`。

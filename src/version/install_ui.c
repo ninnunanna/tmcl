@@ -11,20 +11,31 @@
 #include "common/json.h"
 
 // ======================== Mod Loader 选择器 ========================
-int pick_modloader(int cur) {
+// 抽出绘制：安装页联网取 loader 版本时也要停在这一页，只把底部提示换成进度
+void show_modloader_page(int sel, const char *status) {
   const char *opts[] = {"vanilla", "fabric", "forge", "neoforge"};
+  int row, col;
+  getmaxyx(stdscr, row, col);
+  clear();
+  mvprintw(2, 4, "Select mod loader:");
+  for (int i = 0; i < 4; i++) {
+    if (i == sel)
+      attron(A_REVERSE);
+    mvprintw(4 + i, 6, "%s", opts[i]);
+    if (i == sel)
+      attroff(A_REVERSE);
+  }
+  if (status && status[0])
+    mvprintw(row - 1, 4, "%.*s", col > 8 ? col - 6 : 0, status);
+  else
+    mvprintw(row - 1, 4, "j/k: move  Enter: confirm  q: cancel");
+  refresh();
+}
+
+int pick_modloader(int cur) {
   int sel = cur;
   while (1) {
-    clear();
-    mvprintw(2, 4, "Select mod loader:");
-    for (int i = 0; i < 4; i++) {
-      if (i == sel)
-        attron(A_REVERSE);
-      mvprintw(4 + i, 6, "%s", opts[i]);
-      if (i == sel)
-        attroff(A_REVERSE);
-    }
-    mvprintw(10, 4, "j/k: move  Enter: confirm  q: cancel");
+    show_modloader_page(sel, NULL);
     int c = getch();
     if (c == 'j' || (c == KEY_DOWN && sel < 3))
       sel++;
@@ -73,7 +84,10 @@ int pick_type(int cur) {
       if (i == sel)
         attroff(A_REVERSE);
     }
-    mvprintw(10, 4, "j/k: move  Enter: confirm  q: cancel");
+    int row, col;
+    getmaxyx(stdscr, row, col);
+    (void)col;
+    mvprintw(row - 1, 4, "j/k: move  Enter: confirm  q: cancel");
     int c = getch();
     if (c == 'j' || (c == KEY_DOWN && sel < 3))
       sel++;

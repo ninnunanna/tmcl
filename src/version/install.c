@@ -92,15 +92,14 @@ void install_page(VersionState *vstate, ConfigState *cstate) {
       attroff(COLOR_PAIR(1));
     }
 
-    // 联网取 loader 版本：放在整页重绘之后，屏幕保留安装页内容，只在底部追加
-    // 一行提示；取完 continue 回顶部重绘（带上提示/失败原因）
+    // 联网取 loader 版本：停在 modloader 选择页上，只把底部提示换成进度；
+    // 取完 continue 回安装页重绘（带上失败原因）
     if (fetch_mode && selected_version[0]) {
       int mode = fetch_mode;
       fetch_mode = 0;
       if (mode == 1) {
-        mvprintw(row - 2, 4, "Fetching Fabric loader versions ...");
-        clrtoeol();
-        refresh();
+        show_modloader_page(modloader_sel,
+                            "Fetching Fabric loader versions ...");
         int lcount = 0;
         char **lvers = fabric_loader_versions(selected_version, &lcount);
         int fetch_ok = (lvers != NULL && lcount > 0);
@@ -136,10 +135,10 @@ void install_page(VersionState *vstate, ConfigState *cstate) {
         HttpOpts opts = {0};
         opts.connect_timeout_sec = 10;
         opts.max_time_sec = 30;
-        mvprintw(row - 2, 4, "Fetching %s versions from %s ...", flabel,
-                 pick_fcfg->maven_base);
-        clrtoeol();
-        refresh();
+        char status[256];
+        snprintf(status, sizeof(status), "Fetching %s versions from %s ...",
+                 flabel, pick_fcfg->maven_base);
+        show_modloader_page(modloader_sel, status);
         int fetch_ok = 0;
         if (http_download_file(murl, "/tmp/tmcl_forge_meta.xml", &opts) ==
             HTTP_OK) {

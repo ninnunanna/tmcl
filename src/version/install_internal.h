@@ -31,6 +31,7 @@ void download_assets(const char *mcdir, const char *ai_path, int threads,
                      char ***failed, int *failed_count);
 
 void cleanup_install(InstallState *s);
+void show_modloader_page(int sel, const char *status);
 int pick_modloader(int cur);
 int pick_type(int cur);
 int fetch_versions(InstallState *s, const char *type_filter);
