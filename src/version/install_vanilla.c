@@ -13,6 +13,7 @@
 
 #include "common/http.h"
 #include "common/json.h"
+#include "common/log.h"
 
 void do_install(ConfigState *cstate, const char *version_id,
                        const char *version_url, const char *custom_name,
@@ -32,11 +33,17 @@ void do_install(ConfigState *cstate, const char *version_id,
     asset_threads = 96;
   char *mcdir = cstate->items[2].value;
 
+  // 收尾行据此三态打印：0 = 成功，1 = 用户取消，2 = 失败
+  int rc = 0;
+  cJSON *root = NULL; // 解析后的版本 JSON
+
   // Fabric 安装：使用用户选择的 loader 版本构建 profile JSON URL
   char *fabric_url = NULL;
   if (strcmp(modloader, "fabric") == 0) {
     if (!fabric_loader_ver || !fabric_loader_ver[0]) {
-      printf("ERROR: No Fabric loader version selected for %s\n", version_id);
+      log_step(LOG_ERR, "ERROR: no Fabric loader version selected for " B("%s"),
+               version_id);
+      rc = 2;
       goto done;
     }
     asprintf(&fabric_url,
@@ -44,9 +51,13 @@ void do_install(ConfigState *cstate, const char *version_id,
              version_id, fabric_loader_ver);
   }
 
-  printf("\n=== Installing %s (%s) ===\n", custom_name, version_id);
-  printf("    Threads: %d (libs) / %d (assets)\n\n", num_threads,
-         asset_threads);
+  if (strcmp(modloader, "fabric") == 0)
+    log_task(LOG_INFO, "Installing " B("%s") " (%s / fabric)", custom_name,
+             version_id);
+  else
+    log_task(LOG_INFO, "Installing " B("%s") " (%s)", custom_name, version_id);
+  log_note("Threads: " B("%d") " (libs) / " B("%d") " (assets)", num_threads,
+           asset_threads);
 
   char version_dir[512];
   snprintf(version_dir, sizeof(version_dir), "%s/versions/%s", mcdir,
@@ -58,8 +69,9 @@ void do_install(ConfigState *cstate, const char *version_id,
   snprintf(json_path, sizeof(json_path), "%s/%s.json", version_dir,
            custom_name);
   if (dl_one(version_url, json_path, "version JSON") != 0) {
-    printf("\nFailed to download version JSON. Aborting.\n");
+    log_step(LOG_ERR, "ERROR: failed to download version JSON, aborting");
     free(fabric_url);
+    rc = 2;
     goto done;
   }
 
@@ -82,15 +94,17 @@ void do_install(ConfigState *cstate, const char *version_id,
       free(fabric_raw);
     }
     if (!fprofile) {
-      printf("ERROR: Failed to parse Fabric profile JSON.\n");
+      log_step(LOG_ERR, "ERROR: failed to parse Fabric profile JSON");
+      rc = 2;
       goto done;
     }
 
     // 读取已下载的原版 JSON
     cJSON *vanilla = json_read_file(json_path);
     if (!vanilla) {
-      printf("ERROR: Failed to parse vanilla JSON.\n");
+      log_step(LOG_ERR, "ERROR: failed to parse vanilla JSON");
       cJSON_Delete(fprofile);
+      rc = 2;
       goto done;
     }
 
@@ -193,7 +207,7 @@ void do_install(ConfigState *cstate, const char *version_id,
 
     // 写回合并后的 JSON
     json_write_file(json_path, vanilla);
-    printf("  OK  merged Fabric + vanilla JSON\n");
+    log_phase(LOG_INFO, "merged Fabric + vanilla JSON");
 
     cJSON_Delete(vanilla);
     cJSON_Delete(fprofile);
@@ -203,14 +217,20 @@ void do_install(ConfigState *cstate, const char *version_id,
   fabric_url = NULL;
 
   // 2) 解析版本 JSON（原版为直接下载的，Fabric 为合并后的自包含 JSON）
-  cJSON *root = json_read_file(json_path);
+  root = json_read_file(json_path);
   if (!root) {
-    printf("Failed to parse version JSON.\n");
+    log_step(LOG_ERR, "ERROR: failed to parse version JSON");
+    rc = 2;
     goto done;
   }
 
   // ---- Phase 1: 收集所有下载任务 ----
   DlTask *tasks = malloc(8192 * sizeof(DlTask));
+  if (!tasks) {
+    log_step(LOG_ERR, "ERROR: out of memory");
+    rc = 2;
+    goto done;
+  }
   int tcount = 0;
   // 8192 slots is far beyond practical max (~200 files), so no bounds check
   // needed
@@ -235,29 +255,15 @@ void do_install(ConfigState *cstate, const char *version_id,
 
   // b) libraries（合并后的 JSON 已包含 vanilla + Fabric 全部 libraries）
   cJSON *libraries = cJSON_GetObjectItem(root, "libraries");
-  int lib_match = 0;
   if (libraries && cJSON_IsArray(libraries)) {
     cJSON *lib;
     cJSON_ArrayForEach(lib, libraries) {
       cJSON *rules = cJSON_GetObjectItem(lib, "rules");
-      if (lib_rules_ok(rules))
-        lib_match++;
-    }
-
-    int cur = 0;
-    cJSON_ArrayForEach(lib, libraries) {
-      cJSON *rules = cJSON_GetObjectItem(lib, "rules");
       if (!lib_rules_ok(rules))
         continue;
-      cur++;
       DlTask *t = &tasks[tcount];
-      if (build_lib_task(t, lib, mcdir)) {
-        char lbl[350]; // 前缀(≤26) + label(299) 最坏 326
-        snprintf(lbl, sizeof(lbl), "[%d/%d] %s", cur, lib_match, t->label);
-        snprintf(t->label, sizeof(t->label), "%.*s",
-                 (int)sizeof(t->label) - 1, lbl); // lbl 可长于 label，按 label 容量截断
+      if (build_lib_task(t, lib, mcdir))
         tcount++;
-      }
     }
   }
 
@@ -280,7 +286,7 @@ void do_install(ConfigState *cstate, const char *version_id,
   }
 
   // ---- Phase 2: 并行下载 ----
-  printf("  Downloading %d files...\n\n", tcount);
+  log_step(LOG_INFO, "Downloading " B("%d") " libraries", tcount);
   dl_parallel(tasks, tcount, num_threads);
 
   // 重试失败的文件（最多 MAX_RETRIES 次）
@@ -289,7 +295,8 @@ void do_install(ConfigState *cstate, const char *version_id,
   char **failed_names = NULL;
   int failed_count = 0;
   if (g_cancel) {
-    printf("\n  Cancelled by user, skipping retries.\n");
+    log_step(LOG_WARN, "warning: cancelled by user, skipping retries");
+    rc = 1;
     goto cancelled;
   }
   for (int rtry = 0; rtry < MAX_RETRIES && !g_cancel; rtry++) {
@@ -303,30 +310,38 @@ void do_install(ConfigState *cstate, const char *version_id,
     download_assets(mcdir, ai_path, asset_threads, &failed_names,
                     &failed_count);
 
+cancelled:
   free(tasks);
 
-cancelled:
   // ---- 打印失败总结 ----
   if (failed_count > 0 && !g_cancel) {
-    printf("\n=== %d file(s) failed to download ===\n\n", failed_count);
+    log_step(LOG_ERR, "ERROR: " B("%d") " file(s) failed to download",
+             failed_count);
     for (int i = 0; i < failed_count; i++) {
-      printf("  FAILED: %s\n", failed_names[i]);
+      log_phase(LOG_ERR, "%s", failed_names[i]);
       free(failed_names[i]);
     }
     free(failed_names);
-    printf("\nYou may run the installer again to retry missing files.\n");
-  }
-
-  printf("\n=== Installation complete: %s ===\n", custom_name);
-  if (g_cancel)
-    printf("  (cancelled by user)\n");
-  printf("Press Enter to return...\n");
-  while (getchar() != '\n') {
+    log_note("run the installer again to retry missing files");
+    rc = 2;
   }
 
 done:
   if (root)
     cJSON_Delete(root);
+
+  // 收尾行三态：完成 / 失败 / 取消
+  if (g_cancel && rc != 2)
+    log_task(LOG_WARN, "Installation cancelled: " B("%s"), custom_name);
+  else if (rc != 0 || g_cancel)
+    log_task(LOG_ERR, "ERROR: Installation failed: " B("%s"), custom_name);
+  else
+    log_task(LOG_OK, "Installation complete: " B("%s"), custom_name);
+
+  printf("Press Enter to return...\n");
+  while (getchar() != '\n') {
+  }
+
   sa.sa_handler = SIG_DFL;
   sigaction(SIGINT, &sa, NULL);
 }
