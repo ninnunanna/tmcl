@@ -1,5 +1,36 @@
 # TMCL 开发日志
 
+## 2026-11-25 — BMCLAPI 镜像：官方优先、失败重试
+
+分支 `feat/bmclapi-mirror`。
+
+### 问题
+- `maven.neoforged.net` 等官方源在部分网络不可达，Forge/NeoForge 元数据与
+  installer 下不动；`download_cource` 配置项此前只有 UI、没有实现
+
+### 变更
+- ✅ 新增 `src/common/mirror.c,h`：`mirror_set_enabled` / `mirror_enabled` 开关，
+  `mirror_rewrite` 做纯字符串 URL 映射（maven 四个宿主、manifest、版本 JSON、
+  assets 对象、Fabric 元数据）
+- ✅ `src/common/http.c`：`http_download_file` 与 `http_get_memory` 在官方 URL
+  失败且开关打开时改写为镜像 URL 重试一次；`http_post_memory` 不映射
+- ✅ `src/config/config.c`：`download_cource` 变化、`reset_config`、启动读取配置时
+  同步开关
+- ✅ `src/version/install.c`：安装页把 modloader 元数据请求移到页面重绘之后
+  （新增 `fetch_mode`），「Fetching ... versions ...」提示不再被选择器的
+  `clear()` 清掉
+- ✅ 文档：新增 `docs/bmclapi-mirror.md`（映射表、已知限制、验证方法），
+  `AGENTS.md` 目录/配置/已知缺口同步
+
+### 验证
+- `test_mirror.c` 12 组映射断言、`test_http_mirror.c` 假 curl 验证重试顺序，
+  均 `all checks passed`
+- `test_http_timeout.c` / `test_log.c` / `test_assets.c` / `test_blank.c` /
+  `test_check_complete.c` 复跑全绿
+- `make clean && make` 0 warning 0 error
+- 真机：官方 `maven.neoforged.net` 失败后经镜像取回 metadata（69696 字节，
+  113 个 26.3.x 版本）与 installer（3693618 字节，含 `install_profile.json`）
+
 ## 2026-11-25 — 修复 NeoForge 选择版本时卡死
 
 分支 `fix/forge-meta-hang`。

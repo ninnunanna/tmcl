@@ -22,11 +22,8 @@ char g_mc_version[64];
 
 // ======================== Forge/NeoForge 安装主函数 ========================
 //
-// 未来工作——BMCLAPI 镜像支持：
-// 当用户配置的 download_cource（cstate->items[4]）为 "BMCLAPI" 时，
-// 应将 Maven base 替换为 https://bmclapi2.bangbang93.com/maven/ 以加速下载。
-// 当前使用官方 Maven（maven.minecraftforge.net / maven.neoforged.net），
-// 对于中国大陆用户可能较慢，后续可参照普通安装中 BMCLAPI 下载源的实现方式。
+// 这里的 URL 全部写官方 Maven；download_cource=BMCLAPI 时由
+// src/common/http.c 在失败后自动重试镜像，见 docs/bmclapi-mirror.md。
 void do_forge_install(ConfigState *cstate, const char *mc_version,
                       const char *vanilla_url, const char *custom_name,
                       const char *modloader, const char *type,

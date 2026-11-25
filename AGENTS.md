@@ -25,7 +25,7 @@ C + ncursesw 写的 TUI Minecraft Java 版启动器，GPLv3。
 sudo apt install gcc libncurses-dev libcjson-dev curl unzip
 ```
 
-→ 加网络功能时**不要**引入 libcurl，统一走 `src/common/http.h`：`http_get_memory()` / `http_post_memory()` 读响应体，`http_download_file()` 落盘；JSON 文件读写用 `src/common/json.h` 的 `json_read_file()` / `json_write_file()`。
+→ 加网络功能时**不要**引入 libcurl，统一走 `src/common/http.h`：`http_get_memory()` / `http_post_memory()` 读响应体，`http_download_file()` 落盘；JSON 文件读写用 `src/common/json.h` 的 `json_read_file()` / `json_write_file()`。`download_cource=BMCLAPI` 时 HTTP 层会在官方 URL 失败后自动重试镜像（`src/common/mirror.c`，映射表见 `docs/bmclapi-mirror.md`），调用点无需关心。
 
 ## 目录结构
 
@@ -34,6 +34,7 @@ src/
 ├── main.c              # 入口：ncurses 初始化、4 页导航与大循环
 ├── common/
 │   ├── http.c,h        # 公共 HTTP：fork/exec curl、内存响应/文件下载、取消
+│   ├── mirror.c,h      # BMCLAPI 镜像：URL 映射与开关（官方失败后重试镜像）
 │   ├── json.c,h        # JSON 文件读写（json_read_file / json_write_file）
 │   ├── log.c,h         # CLI 输出：==> / => / -> 三级结构、颜色、加粗、线程安全
 │   └── file.c,h        # 文件读取与父目录创建
@@ -109,7 +110,7 @@ build/                  # .o 产物，目录结构与 src/ 对应
 | 1 | `memory` | `auto`（显示 `auto(N)`） | 读 /proc/meminfo 取 70% MemAvailable，夹 512–32768 MB，失败回退 2048 | 是 |
 | 2 | `game_dir` | `$HOME/.minecraft` | 游戏目录 | 是 |
 | 3 | `jvm_args` | `""` | 全局追加 JVM 参数 | 是 |
-| 4 | `download_cource` | `Official` | Official / BMCLAPI（**BMCLAPI 未实现**，见「已知缺口」） | 是 |
+| 4 | `download_cource` | `Official` | Official / BMCLAPI（官方优先，失败后自动重试镜像，见 `docs/bmclapi-mirror.md`） | 是 |
 | 5 | `mod_source` | `CurseForge` | CurseForge / Modrinth | 是 |
 | 6 | `lib_threads` | `16` | libraries 下载线程数 | 是 |
 | 7 | `ast_threads` | `96` | assets 下载线程数 | 是 |
@@ -212,7 +213,6 @@ void xxx_page(int ch, int *middlep, XxxState *state) {
 
 ## 已知缺口（动手前先看）
 
-- **`download_cource` 的 BMCLAPI 没接线**：只有配置项 UI 和 `forge_modern.c` 里一段 TODO 注释，所有下载 URL 硬编码官方源。
 - **quilt 不可达**：`modloader_color` 有 quilt 配色，但安装器与 `init_versions` 都不认 quilt，它只作为模组筛选器存在。
 - **`[p]in` 只能设置不能取消**：`pin_version` 直接写 `items[9]`，没有切换逻辑。
 - `config.c` 里 `game_dir` 输入后调的是 `remove_trailing_slash("input")`（字面量），应传变量 `input`。
@@ -238,6 +238,7 @@ void xxx_page(int ch, int *middlep, XxxState *state) {
 | 文件 | 内容 |
 |------|------|
 | [account-system.md](docs/account-system.md) | 账户系统：四种登录类型、token 刷新链、离线 UUID v3、`accounts.json` 格式 |
+| [bmclapi-mirror.md](docs/bmclapi-mirror.md) | BMCLAPI 镜像：官方优先的失败重试、URL 映射表、已知限制 — **已实施** |
 | [cli-output-style.md](docs/cli-output-style.md) | CLI/日志输出规范：`==>` / ` =>` / ` ->` 三级结构、配色、线程安全 — **已实施** |
 | [version-config.md](docs/version-config.md) | 版本级配置：`java_path` 三态与优先级、memory 校验、JVM Args、子页布局与 Java 选择器 |
 

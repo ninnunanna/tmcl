@@ -11,6 +11,7 @@
 #include <unistd.h>
 
 #include "common/file.h"
+#include "common/mirror.h"
 
 #define HTTP_MAX_ARGS 80
 #define HTTP_MAX_HEADERS 24
@@ -183,8 +184,8 @@ static HttpResult wait_for_download(pid_t pid,
   return HTTP_ERR;
 }
 
-char *http_get_memory(const char *url, const char *content_type,
-                     const HttpOpts *opts) {
+static char *http_get_memory_once(const char *url, const char *content_type,
+                                  const HttpOpts *opts) {
   if (!url)
     return NULL;
 
@@ -242,8 +243,9 @@ char *http_get_memory(const char *url, const char *content_type,
   return run_curl_memory(a.items, o->status_out);
 }
 
-char *http_post_memory(const char *url, const char *body,
-                       const char *content_type, const HttpOpts *opts) {
+static char *http_post_memory_once(const char *url, const char *body,
+                                   const char *content_type,
+                                   const HttpOpts *opts) {
   if (!url || !body)
     return NULL;
 
@@ -303,8 +305,8 @@ char *http_post_memory(const char *url, const char *body,
   return run_curl_memory(a.items, o->status_out);
 }
 
-HttpResult http_download_file(const char *url, const char *dest,
-                              const HttpOpts *opts) {
+static HttpResult http_download_file_once(const char *url, const char *dest,
+                                          const HttpOpts *opts) {
   if (!url || !dest)
     return HTTP_ERR;
   if (ensure_parent_dir(dest) != 0)
@@ -388,4 +390,37 @@ char *http_url_encode(const char *s) {
   }
   out[j] = '\0';
   return out;
+}
+
+// ======================== BMCLAPI 镜像回退 ========================
+//
+// 官方地址优先；只有请求失败且配置为 BMCLAPI 时，才按 mirror_rewrite 改写
+// 后重试一次。账号 API、Mod 站等不在映射表里的 URL 行为不变。
+
+char *http_get_memory(const char *url, const char *content_type,
+                      const HttpOpts *opts) {
+  char *body = http_get_memory_once(url, content_type, opts);
+  if (body == NULL && mirror_enabled()) {
+    char alt[2048];
+    if (mirror_rewrite(url, alt, sizeof(alt)))
+      body = http_get_memory_once(alt, content_type, opts);
+  }
+  return body;
+}
+
+char *http_post_memory(const char *url, const char *body,
+                       const char *content_type, const HttpOpts *opts) {
+  // POST 不映射镜像：账号 / 认证类接口没有镜像端点
+  return http_post_memory_once(url, body, content_type, opts);
+}
+
+HttpResult http_download_file(const char *url, const char *dest,
+                              const HttpOpts *opts) {
+  HttpResult r = http_download_file_once(url, dest, opts);
+  if (r != HTTP_OK && mirror_enabled()) {
+    char alt[2048];
+    if (mirror_rewrite(url, alt, sizeof(alt)))
+      r = http_download_file_once(alt, dest, opts);
+  }
+  return r;
 }

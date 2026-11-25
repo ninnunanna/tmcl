@@ -1,0 +1,103 @@
+#include "mirror.h"
+#include <stdio.h>
+#include <string.h>
+
+#define BMCLAPI_BASE "https://bmclapi2.bangbang93.com"
+
+static int g_enabled = 0;
+
+void mirror_set_enabled(int on) { g_enabled = on ? 1 : 0; }
+
+int mirror_enabled(void) { return g_enabled; }
+
+static int starts_with(const char *s, const char *prefix) {
+  return strncmp(s, prefix, strlen(prefix)) == 0;
+}
+
+// 拼 BMCLAPI_BASE + mid + tail；溢出返回 0
+static int build(const char *mid, const char *tail, char *out, size_t out_size) {
+  int len = snprintf(out, out_size, "%s%s%s", BMCLAPI_BASE, mid, tail);
+  return len > 0 && (size_t)len < out_size;
+}
+
+// https://<官方 maven>/<path> → https://bmclapi2.bangbang93.com/maven/<path>
+static int rewrite_maven(const char *url, char *out, size_t out_size) {
+  static const char *const hosts[] = {
+      "https://libraries.minecraft.net/",
+      "https://maven.minecraftforge.net/",
+      "https://maven.neoforged.net/releases/",
+      "https://files.minecraftforge.net/maven/",
+  };
+  for (size_t i = 0; i < sizeof(hosts) / sizeof(hosts[0]); i++) {
+    size_t len = strlen(hosts[i]);
+    if (starts_with(url, hosts[i]))
+      return build("/maven/", url + len, out, out_size);
+  }
+  return 0;
+}
+
+// piston-meta 的 version_manifest 镜像到同名路径
+static int rewrite_manifest(const char *url, char *out, size_t out_size) {
+  static const char *const prefixes[] = {
+      "https://piston-meta.mojang.com/",
+      "https://launchermeta.mojang.com/",
+  };
+  for (size_t i = 0; i < sizeof(prefixes) / sizeof(prefixes[0]); i++) {
+    size_t len = strlen(prefixes[i]);
+    if (starts_with(url, prefixes[i]) &&
+        starts_with(url + len, "mc/game/version_manifest")) {
+      return build("/", url + len, out, out_size);
+    }
+  }
+  return 0;
+}
+
+// https://piston-meta.mojang.com/v1/packages/<sha>/<version>.json
+//   → https://bmclapi2.bangbang93.com/version/<version>/json
+// 注意：资源索引（<数字>.json）也走这个路径格式，镜像没有对应端点，重试会
+// 404；只有在官方 URL 失败时才会走到这里，因此不会影响正常安装。
+static int rewrite_version_json(const char *url, char *out, size_t out_size) {
+  const char *prefix = "https://piston-meta.mojang.com/v1/packages/";
+  if (!starts_with(url, prefix))
+    return 0;
+  const char *rest = url + strlen(prefix);
+  const char *slash = strrchr(rest, '/');
+  if (slash == NULL || slash[1] == '\0')
+    return 0;
+
+  char name[160];
+  snprintf(name, sizeof(name), "%s", slash + 1);
+  char *dot = strrchr(name, '.');
+  if (dot != NULL && strcmp(dot, ".json") == 0)
+    *dot = '\0';
+  if (name[0] == '\0')
+    return 0;
+
+  int len = snprintf(out, out_size, "%s/version/%s/json", BMCLAPI_BASE, name);
+  return len > 0 && (size_t)len < out_size;
+}
+
+int mirror_rewrite(const char *url, char *out, size_t out_size) {
+  if (url == NULL || out == NULL || out_size == 0)
+    return 0;
+
+  if (rewrite_maven(url, out, out_size))
+    return 1;
+  if (rewrite_manifest(url, out, out_size))
+    return 1;
+  if (rewrite_version_json(url, out, out_size))
+    return 1;
+
+  // 资源对象：resources.download.minecraft.net/<前两位>/<hash>
+  //   → bmclapi2.bangbang93.com/assets/<前两位>/<hash>
+  const char *res = "https://resources.download.minecraft.net/";
+  if (starts_with(url, res))
+    return build("/assets/", url + strlen(res), out, out_size);
+
+  // Fabric 元数据：meta.fabricmc.net/<path> → fabric-meta/<path>
+  const char *fabric = "https://meta.fabricmc.net/";
+  if (starts_with(url, fabric))
+    return build("/fabric-meta/", url + strlen(fabric), out, out_size);
+
+  return 0;
+}
