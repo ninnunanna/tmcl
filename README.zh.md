@@ -3,43 +3,57 @@
 </p>
 <h1 align="center">Terminal Minecraft Launcher</h1>
 
+> *[English](README.md)*
+
 ## 介绍
 
 Terminal Minecraft Launcher（TMCL）是一款轻量级、基于 TUI 的 Minecraft Java 版启动器，
-由 ninnu 使用 C 语言开发，主要面向 GNU/Linux 系统，以 GPLv3 许可证发布。
+使用 C 语言开发，主要面向 GNU/Linux 系统，以 GPLv3 许可证发布。
 
 ### 开发进度
 
 TMCL 目前支持安装和启动以下游戏版本：
 - **原版**（Vanilla）——所有正式版、快照版及远古版本
-- **Fabric** ——自动匹配 Loader 版本
+- **Fabric** ——自动列出该版本可用的 Loader 供选择
 - **Forge** ——1.13+ 新版及 1.7.10–1.12.2 旧版
-- **NeoForge** ——1.20.1 及以上
+- **NeoForge** ——1.20.2 及以上
 
-TMCL 可以加载模组，但不包含模组管理器、光影包、资源包、整合包或 OptiFine 自动安装等功能。
+TMCL 可以加载、管理、下载模组，但不包含模组依赖处理、光影包、资源包、整合包或 OptiFine 自动安装等功能。
 
-**注意：项目仍在早期开发阶段，暂时不推荐日常使用。**
+#### 其他功能
+
+- **账户**：微软正版登录（设备码授权）、离线账户、LittleSkin 与自定义 Yggdrasil 验证服务（自动注入 authlib-injector）
+- **模组来源**：CurseForge 或 Modrinth，支持关键词搜索、按游戏版本 / 加载器筛选、启用与禁用、删除
+- **启动配置**：全局或按版本单独指定 Java 路径、内存与 JVM 参数，可选每个版本独立存档 / 模组目录
+- **下载源**：官方源或 BMCLAPI 镜像
 
 ## 安装
 
 ### 依赖
 
+构建依赖：
+
 - **GCC**（C 编译器）
-- **ncurses** ——终端 UI 库
+- **ncursesw** ——终端 UI 库
 - **cJSON** ——JSON 解析库
-- **curl** ——网络下载
 - **pthread** ——多线程
+
+运行时需要：
+
+- **curl** ——全部 HTTP 请求都通过它完成
+- **unzip** ——解压 Forge / NeoForge 安装包
+- **Java** ——TMCL不需要，运行游戏所需，版本随游戏版本而定，需自行安装；也可在 Config 页手动指定
 
 Debian / Ubuntu:
 
 ```bash
-sudo apt install gcc libncurses-dev libcjson-dev libcurl4-openssl-dev
+sudo apt install gcc libncurses-dev libcjson-dev curl unzip
 ```
 
 Arch Linux:
 
 ```bash
-sudo pacman -S gcc ncurses cjson curl
+sudo pacman -S gcc ncurses cjson curl unzip
 ```
 
 ### 从源码构建
@@ -54,8 +68,20 @@ sudo make uninstall         # 卸载
 
 ## 操作说明
 
-- 中括号标注的字母为快捷键（如 `[C]onfig` 表示按大写 `C` 进入设置页）
-- 支持类 Vim 按键导航：`h` / `j` / `k` / `l` 移动光标，`Enter` 确认，`q` 退出
+- 中括号标注的字母为快捷键（如 `[C]onfig` 表示按大写 `C` 进入设置页），区分大小写
+- 支持类 Vim 按键导航：`h` / `j` / `k` / `l` 移动光标，`Enter` 确认，`q` 返回或退出
+- `T` / `V` / `C` / `A` 直接切换到 Home / Version / Config / Account 页，`H` / `L` 前后翻页
+- 界面文案目前为英文
+
+### 数据目录
+
+配置与账户数据保存在 `~/.tmcl/`：
+
+| 文件 | 内容 |
+|------|------|
+| `tmcl.json` | 全局配置 |
+| `accounts.json` | 账户列表（含明文访问令牌，请注意权限） |
+| `authlib-injector.jar` | LittleSkin / 自定义验证服务的登录组件缓存 |
 
 ## 参与贡献
 
@@ -74,6 +100,7 @@ sudo make uninstall         # 卸载
 请遵守微软的 EULA 和其他关于 Minecraft 的相关规定。
 Minecraft 的版权归 Mojang Studios 和微软所有。
 软件开发者对因使用 TMCL 引发的任何版权问题概不负责。
+TMCL 用户必须自行确保其游戏来源的合法性。
 用户在使用 TMCL 时有义务确保自己拥有正版账户。
 用户因使用 TMCL 产生的一切后果由用户自行承担。
 任何涉及 TMCL 的法律纠纷和冲突均与开发者无关，TMCL 及开发者不承担任何责任。
