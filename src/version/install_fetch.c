@@ -271,7 +271,7 @@ int retry_failed(DlTask *tasks, int count, int num_threads,
     free(retry);
     return 0;
   }
-  log_sub(LOG_INFO, "Retrying " B("%d") " failed file(s)", rcount);
+  log_phase(LOG_INFO, "Retrying " B("%d") " failed file(s)", rcount);
   if (g_cancel) {
     free(retry);
     return 0;
