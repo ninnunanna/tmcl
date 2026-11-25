@@ -12,6 +12,7 @@
 #include <unistd.h>
 
 #include "common/json.h"
+#include "common/log.h"
 
 // ======================== 从 JAR 的 MANIFEST.MF 提取 Main-Class
 // ========================
@@ -293,14 +294,14 @@ int run_forge_processor(cJSON *proc, const char *mcdir,
   // 2) 获取 processor jar 路径
   cJSON *jar_name = cJSON_GetObjectItem(proc, "jar");
   if (!jar_name || !cJSON_IsString(jar_name)) {
-    printf("  ERROR: processor missing 'jar' field\n");
+    log_phase(LOG_ERR, "ERROR: processor missing 'jar' field");
     return 1;
   }
   char *jar_path = resolve_data_value(jar_name->valuestring, mcdir, version_dir,
                                       custom_name, data, *outputs);
   if (!jar_path || access(jar_path, R_OK) != 0) {
-    printf("  ERROR: processor jar not found: %s\n",
-           jar_path ? jar_path : "(null)");
+    log_phase(LOG_ERR, "ERROR: processor jar not found: " B("%s"),
+              jar_path ? jar_path : "(null)");
     free(jar_path);
     return 1;
   }
@@ -308,11 +309,11 @@ int run_forge_processor(cJSON *proc, const char *mcdir,
   // 3) 提取 Main-Class
   char main_class[256] = {0};
   if (!get_jar_main_class(jar_path, main_class, sizeof(main_class))) {
-    printf("  ERROR: failed to extract Main-Class from %s\n", jar_path);
+    log_phase(LOG_ERR, "ERROR: failed to extract Main-Class from " B("%s"),
+              jar_path);
     free(jar_path);
     return 1;
   }
-  printf("  Processor: %s\n", main_class);
 
   // 4) 构建 classpath：processor jar + classpath 数组
   char classpath[32768] = {0};
@@ -359,16 +360,40 @@ int run_forge_processor(cJSON *proc, const char *mcdir,
   }
   args[ac] = NULL;
 
-  // 6) 打印命令（调试用）
-  printf("  CMD:");
-  for (int i = 0; i < ac; i++)
-    printf(" %s", args[i]);
-  printf("\n");
+  // 6) 打印完整命令（单次输出，超长由 log 层按单行上限截断）
+  {
+    size_t csize = 4096, clen = 0;
+    char *cbuf = malloc(csize);
+    if (cbuf) {
+      cbuf[0] = '\0';
+      for (int i = 0; i < ac; i++) {
+        size_t al = strlen(args[i]);
+        size_t need = al + 2; // 分隔空格 + NUL
+        if (clen + need > csize) {
+          size_t nsize = csize;
+          while (nsize < clen + need)
+            nsize *= 2;
+          char *nbuf = realloc(cbuf, nsize);
+          if (!nbuf)
+            break;
+          cbuf = nbuf;
+          csize = nsize;
+        }
+        if (i > 0)
+          cbuf[clen++] = ' ';
+        memcpy(cbuf + clen, args[i], al);
+        clen += al;
+        cbuf[clen] = '\0';
+      }
+      log_note("CMD: %s", cbuf);
+      free(cbuf);
+    }
+  }
 
   // 7) fork/exec
   pid_t pid = fork();
   if (pid < 0) {
-    printf("  ERROR: fork failed\n");
+    log_phase(LOG_ERR, "ERROR: fork failed");
     free(jar_path);
     // 释放 resolve_data_value 返回的 args（索引 4 开始）
     for (int i = 4; i < ac; i++)
@@ -387,7 +412,7 @@ int run_forge_processor(cJSON *proc, const char *mcdir,
     if (g_cancel) {
       kill(pid, SIGKILL);
       waitpid(pid, &status, 0);
-      printf("  CANCELLED\n");
+      log_phase(LOG_WARN, "warning: cancelled");
       free(jar_path);
       for (int i = 4; i < ac; i++)
         free(args[i]);
@@ -407,7 +432,7 @@ int run_forge_processor(cJSON *proc, const char *mcdir,
   }
 
   if (!done) {
-    printf("  ERROR: waitpid failed\n");
+    log_phase(LOG_ERR, "ERROR: waitpid failed");
     free(jar_path);
     for (int i = 4; i < ac; i++)
       free(args[i]);
@@ -421,7 +446,6 @@ int run_forge_processor(cJSON *proc, const char *mcdir,
   free(jar_path);
 
   if (WIFEXITED(status) && WEXITSTATUS(status) == 0) {
-    printf("  OK\n");
     // 10) 更新 outputs 映射
     // Forge installer 的 outputs 语义：
     //   key:   源文件占位符（如 {MC_SLIM}）
@@ -458,7 +482,7 @@ int run_forge_processor(cJSON *proc, const char *mcdir,
     return 0;
   } else {
     int code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
-    printf("  FAILED (exit code: %d)\n", code);
+    log_phase(LOG_ERR, "ERROR: processor exit code " B("%d"), code);
     return 1;
   }
 }
@@ -583,7 +607,7 @@ int merge_forge_version_json(cJSON *vanilla, cJSON *version_info,
   // g) 写回文件
   if (json_write_file(json_path, vanilla) != 0)
     return 1;
-  printf("  OK  merged %s + vanilla JSON\n", modloader);
+  log_phase(LOG_INFO, "merged " B("%s") " + vanilla JSON", modloader);
   return 0;
 }
 
@@ -598,9 +622,10 @@ int forge_download_installer(const ForgeConfig *fcfg, const char *group_path,
            forge_ver);
   snprintf(out_path, out_size, "%s%s.jar", tmp_prefix, forge_ver);
 
-  printf("  Downloading installer...\n");
+  log_step(LOG_INFO, "Downloading " B("%s") " installer " B("%s"),
+           fcfg->artifact_id, forge_ver);
   if (dl_one(installer_url, out_path, "installer jar") != 0) {
-    printf("ERROR: Failed to download installer jar.\n");
+    log_step(LOG_ERR, "ERROR: failed to download installer jar");
     return -1;
   }
   return 0;
@@ -613,7 +638,7 @@ cJSON *forge_extract_install_profile(const char *installer_path) {
            "unzip -p '%s' install_profile.json 2>/dev/null", installer_path);
   FILE *ep = popen(extract_cmd, "r");
   if (!ep) {
-    printf("ERROR: Failed to extract install_profile.json.\n");
+    log_phase(LOG_ERR, "ERROR: failed to extract install_profile.json");
     return NULL;
   }
 
@@ -628,7 +653,7 @@ cJSON *forge_extract_install_profile(const char *installer_path) {
       if (!nb) {
         pclose(ep);
         free(raw);
-        printf("ERROR: Out of memory reading install_profile.json.\n");
+        log_phase(LOG_ERR, "ERROR: out of memory reading install_profile.json");
         return NULL;
       }
       raw = nb;
@@ -640,14 +665,14 @@ cJSON *forge_extract_install_profile(const char *installer_path) {
   pclose(ep);
 
   if (!raw) {
-    printf("ERROR: install_profile.json is empty.\n");
+    log_phase(LOG_ERR, "ERROR: install_profile.json is empty");
     return NULL;
   }
 
   cJSON *profile = cJSON_Parse(raw);
   free(raw);
   if (!profile) {
-    printf("ERROR: Failed to parse install_profile.json.\n");
+    log_phase(LOG_ERR, "ERROR: failed to parse install_profile.json");
     return NULL;
   }
   return profile;
