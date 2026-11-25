@@ -11,6 +11,7 @@
 
 #include "common/http.h"
 #include "common/json.h"
+#include "common/log.h"
 
 volatile sig_atomic_t g_cancel = 0;
 void on_sigint(int sig) { g_cancel = 1; }
@@ -20,14 +21,16 @@ void on_sigint(int sig) { g_cancel = 1; }
 static DlTask *g_tasks = NULL;
 static int g_task_count = 0;
 static int g_task_idx = 0;
+static int g_task_done = 0; // 已完成条数，用于 (n/total) 计数
 static pthread_mutex_t g_mutex = PTHREAD_MUTEX_INITIALIZER;
 
+// dl_one 的返回码：0 成功，非 0 失败（retry_failed 依赖 != 0 判失败）
+enum { DL_OK = 0, DL_FAIL = 1, DL_CANCEL = 2, DL_FORK = 3, DL_WAIT = 4, DL_CORRUPT = 5 };
+
 int dl_one(const char *url, const char *dest, const char *label) {
+  (void)label;
   // 已取消 → 不启动新下载
-  if (g_cancel) {
-    printf("  \033[33mSKIP\033[0m %s\n", label);
-    return 1;
-  }
+  if (g_cancel) return DL_CANCEL;
 
   // 创建父目录、fork/exec curl、waitpid 轮询都交给公共层
   HttpOpts opts = {0};
@@ -38,22 +41,10 @@ int dl_one(const char *url, const char *dest, const char *label) {
   opts.cancel = &g_cancel;
 
   HttpResult r = http_download_file(url, dest, &opts);
-  if (r == HTTP_CANCELED) {
-    printf("  \033[33mSKIP\033[0m %s\n", label);
-    return 1;
-  }
-  if (r == HTTP_FORK_ERR) {
-    printf("  \033[31mFORK\033[0m %s\n", label);
-    return 1;
-  }
-  if (r == HTTP_WAIT_ERR) {
-    printf("  \033[31mWAIT\033[0m %s\n", label);
-    return 1;
-  }
-  if (r != HTTP_OK) {
-    printf("  \033[31mFAIL\033[0m %s\n", label);
-    return 1;
-  }
+  if (r == HTTP_CANCELED) return DL_CANCEL;
+  if (r == HTTP_FORK_ERR) return DL_FORK;
+  if (r == HTTP_WAIT_ERR) return DL_WAIT;
+  if (r != HTTP_OK) return DL_FAIL;
 
   {
     // 对 .jar 文件验证 zip 完整性
@@ -74,12 +65,10 @@ int dl_one(const char *url, const char *dest, const char *label) {
       }
       if (!valid) {
         remove(dest);
-        printf("  \033[31mCORRUPT\033[0m %s\n", label);
-        return 1;
+        return DL_CORRUPT;
       }
     }
-    printf("  \033[32mOK\033[0m  %s\n", label);
-    return 0;
+    return DL_OK;
   }
 }
 
@@ -92,10 +81,25 @@ static void *dl_worker(void *arg) {
       break;
     }
     int i = g_task_idx++;
+    int total = g_task_count;
     pthread_mutex_unlock(&g_mutex);
 
-    g_tasks[i].result =
-        dl_one(g_tasks[i].url, g_tasks[i].dest, g_tasks[i].label);
+    int rc = dl_one(g_tasks[i].url, g_tasks[i].dest, g_tasks[i].label);
+    g_tasks[i].result = rc;
+    if (rc == DL_CANCEL) continue;
+
+    // 计数器是「已完成条数」，多线程下按完成顺序递增
+    pthread_mutex_lock(&g_mutex);
+    int done = ++g_task_done;
+    pthread_mutex_unlock(&g_mutex);
+
+    log_item(done, total, g_tasks[i].label, rc != DL_OK);
+    if (rc == DL_FORK)
+      log_phase(LOG_ERR, "ERROR: fork curl failed: %s", g_tasks[i].label);
+    else if (rc == DL_WAIT)
+      log_phase(LOG_ERR, "ERROR: wait curl failed: %s", g_tasks[i].label);
+    else if (rc == DL_CORRUPT)
+      log_phase(LOG_ERR, "ERROR: corrupt jar: %s", g_tasks[i].label);
   }
   return NULL;
 }
@@ -106,6 +110,7 @@ void dl_parallel(DlTask *tasks, int count, int num_threads) {
   g_tasks = tasks;
   g_task_count = count;
   g_task_idx = 0;
+  g_task_done = 0;
 
   int nth = num_threads;
   if (nth > count)
@@ -266,7 +271,7 @@ int retry_failed(DlTask *tasks, int count, int num_threads,
     free(retry);
     return 0;
   }
-  printf("\n  Retrying %d failed file(s)...\n\n", rcount);
+  log_sub(LOG_INFO, "Retrying " B("%d") " failed file(s)", rcount);
   if (g_cancel) {
     free(retry);
     return 0;
@@ -354,13 +359,14 @@ void download_assets(const char *mcdir, const char *ai_path, int threads,
              "https://resources.download.minecraft.net/%s/%s", first2, hash);
     snprintf(atasks[ac].dest, sizeof(atasks[ac].dest), "%s", dest);
     atasks[ac].dest[sizeof(atasks[ac].dest) - 1] = '\0';
-    snprintf(atasks[ac].label, sizeof(atasks[ac].label), "[%d/%d] %s", ac + 1,
-             need_dl, obj_item->string);
+    snprintf(atasks[ac].label, sizeof(atasks[ac].label), "%s",
+             obj_item->string ? obj_item->string : hash);
     ac++;
   }
 
   if (ac > 0) {
-    printf("\n  Assets: %d need download (%d already cached)\n\n", ac, already);
+    log_phase(LOG_INFO, B("%d") " need to download, " B("%d") " already cached",
+              ac, already);
     dl_parallel(atasks, ac, threads);
     // 只保留最后一轮仍失败的条目；中间轮失败但后来成功的不能进最终列表
     char **asset_fail = NULL;
@@ -388,7 +394,8 @@ void download_assets(const char *mcdir, const char *ai_path, int threads,
       if (!nf) {
         for (int i = 0; i < asset_fc; i++)
           free(asset_fail[i]);
-        printf("WARNING: failed to record %d asset failure(s)\n", asset_fc);
+        log_step(LOG_WARN, "warning: failed to record " B("%d") " asset failure(s)",
+                 asset_fc);
       } else {
         *failed = nf;
         for (int i = 0; i < asset_fc; i++)
@@ -397,7 +404,7 @@ void download_assets(const char *mcdir, const char *ai_path, int threads,
     }
     free(asset_fail);
   } else {
-    printf("\n  Assets: all %d already cached\n", already);
+    log_phase(LOG_INFO, "all " B("%d") " assets already cached", already);
   }
 
   free(atasks);
