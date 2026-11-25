@@ -15,7 +15,7 @@ typedef struct {
   const char *const *headers;    // 完整 header 行，如 "Authorization: ..."
   int header_count;
   int max_time_sec;              // 0 = 不传 --max-time
-  int connect_timeout_sec;       // 0 = 不传 --connect-timeout
+  int connect_timeout_sec;       // 0 = 用默认 15s（见 http.c）
   int fail_on_http_error;        // 1 = 传 --fail
   int show_error;                // 1 = 传 --show-error
   int progress_bar;              // 1 = 传 -# 且不传 -s

@@ -15,6 +15,10 @@
 #define HTTP_MAX_ARGS 80
 #define HTTP_MAX_HEADERS 24
 
+// 调用方没指定时用的连接超时。DNS 被污染或主机不可达时，curl 默认会等很久
+// （IPv6 连接超时默认 300s），表现为界面卡死；这里兜底 15s。
+#define HTTP_DEFAULT_CONNECT_TIMEOUT 15
+
 // 内存请求要拿状态码：让 curl 在 body 末尾追加一行标记，读完再剥离。
 // 用标记而不是 -i（响应头）是为了不解析 HTTP 头，也不改变 body 的语义。
 #define HTTP_STATUS_TAG "@@TMCL_HTTP_STATUS:"
@@ -24,6 +28,12 @@ typedef struct {
   char *items[HTTP_MAX_ARGS];
   int count;
 } HttpArgv;
+
+// 有效连接超时：调用方给了正数就用它，否则用默认值。
+static int connect_timeout(const HttpOpts *o) {
+  return o->connect_timeout_sec > 0 ? o->connect_timeout_sec
+                                    : HTTP_DEFAULT_CONNECT_TIMEOUT;
+}
 
 static int argv_add(HttpArgv *a, char *s) {
   if (a->count >= HTTP_MAX_ARGS - 1)
@@ -209,11 +219,9 @@ char *http_get_memory(const char *url, const char *content_type,
 
   char connect_buf[16];
   char max_buf[16];
-  if (o->connect_timeout_sec > 0) {
-    snprintf(connect_buf, sizeof(connect_buf), "%d", o->connect_timeout_sec);
-    HTTP_ARG(a, "--connect-timeout", NULL);
-    HTTP_ARG(a, connect_buf, NULL);
-  }
+  snprintf(connect_buf, sizeof(connect_buf), "%d", connect_timeout(o));
+  HTTP_ARG(a, "--connect-timeout", NULL);
+  HTTP_ARG(a, connect_buf, NULL);
   if (o->max_time_sec > 0) {
     snprintf(max_buf, sizeof(max_buf), "%d", o->max_time_sec);
     HTTP_ARG(a, "--max-time", NULL);
@@ -270,11 +278,9 @@ char *http_post_memory(const char *url, const char *body,
 
   char connect_buf[16];
   char max_buf[16];
-  if (o->connect_timeout_sec > 0) {
-    snprintf(connect_buf, sizeof(connect_buf), "%d", o->connect_timeout_sec);
-    HTTP_ARG(a, "--connect-timeout", NULL);
-    HTTP_ARG(a, connect_buf, NULL);
-  }
+  snprintf(connect_buf, sizeof(connect_buf), "%d", connect_timeout(o));
+  HTTP_ARG(a, "--connect-timeout", NULL);
+  HTTP_ARG(a, connect_buf, NULL);
   if (o->max_time_sec > 0) {
     snprintf(max_buf, sizeof(max_buf), "%d", o->max_time_sec);
     HTTP_ARG(a, "--max-time", NULL);
@@ -327,11 +333,9 @@ HttpResult http_download_file(const char *url, const char *dest,
 
   char connect_buf[16];
   char max_buf[16];
-  if (o->connect_timeout_sec > 0) {
-    snprintf(connect_buf, sizeof(connect_buf), "%d", o->connect_timeout_sec);
-    HTTP_ARG(a, "--connect-timeout", HTTP_ERR);
-    HTTP_ARG(a, connect_buf, HTTP_ERR);
-  }
+  snprintf(connect_buf, sizeof(connect_buf), "%d", connect_timeout(o));
+  HTTP_ARG(a, "--connect-timeout", HTTP_ERR);
+  HTTP_ARG(a, connect_buf, HTTP_ERR);
   if (o->max_time_sec > 0) {
     snprintf(max_buf, sizeof(max_buf), "%d", o->max_time_sec);
     HTTP_ARG(a, "--max-time", HTTP_ERR);

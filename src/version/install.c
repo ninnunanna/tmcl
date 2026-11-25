@@ -37,15 +37,20 @@ void install_page(VersionState *vstate, ConfigState *cstate) {
   char selected_url[512] = {0};
   char *fabric_loader_ver = NULL; // 用户选择的 Fabric Loader 版本
   char *forge_ver = NULL;         // 用户选择的 Forge/NeoForge 版本
+  char notice[256] = {0};         // 底部红色提示（取版本失败等）
 
   // 预拉取 manifest
   fetch_versions(&s, types[s.type_sel]);
+  if (s.versions_count == 0)
+    snprintf(notice, sizeof(notice),
+             "Failed to fetch the version manifest from Mojang; check your "
+             "network.");
 
   int row, col;
   while (1) {
     clear();
     getmaxyx(stdscr, row, col);
-    (void)row; // col 用于右上角提示，row 未使用
+    // col 用于右上角提示，row 用于底部提示行
 
     // 顶部
     mvprintw(1, 2, "tap [q] to quit");
@@ -79,6 +84,13 @@ void install_page(VersionState *vstate, ConfigState *cstate) {
     if (s.selected_row == 4)
       attroff(A_REVERSE);
 
+    // 底部提示行：说明为什么取不到版本
+    if (notice[0]) {
+      attron(COLOR_PAIR(1));
+      mvprintw(row - 2, 4, "%.*s", col - 6 > 0 ? col - 6 : 0, notice);
+      attroff(COLOR_PAIR(1));
+    }
+
     flushinp();
     int ch = getch();
     switch (ch) {
@@ -98,6 +110,7 @@ void install_page(VersionState *vstate, ConfigState *cstate) {
       switch (s.selected_row) {
       case 0: // type
         s.type_sel = pick_type(s.type_sel);
+        notice[0] = '\0';
         if (s.versions_count > 0) {
           cleanup_install(&s);
         }
@@ -112,6 +125,7 @@ void install_page(VersionState *vstate, ConfigState *cstate) {
         s.version_scroll = 0;
         break;
       case 1: // version
+        notice[0] = '\0';
         if (s.versions_count == 0) {
           fetch_versions(&s, types[s.type_sel]);
         }
@@ -140,22 +154,31 @@ void install_page(VersionState *vstate, ConfigState *cstate) {
       case 2: // mod loader
         modloader_sel = pick_modloader(modloader_sel);
         strncpy(modloader, modloaders[modloader_sel], sizeof(modloader) - 1);
+        notice[0] = '\0';
         // Fabric：选择 loader 版本
         free(fabric_loader_ver);
         fabric_loader_ver = NULL;
         if (modloader_sel == 1 && selected_version[0]) {
+          mvprintw(row - 2, 4, "Fetching Fabric loader versions ...");
+          clrtoeol();
+          refresh();
           int lcount = 0;
           char **lvers = fabric_loader_versions(selected_version, &lcount);
-          if (lvers && lcount > 0) {
+          int fetch_ok = (lvers != NULL && lcount > 0);
+          if (fetch_ok) {
             fabric_loader_ver = pick_fabric_loader(lvers, lcount);
             for (int i = 0; i < lcount; i++)
               free(lvers[i]);
-            free(lvers);
           }
+          free(lvers);
           if (!fabric_loader_ver) {
             // 获取失败或用户取消 → 回退到 vanilla
             modloader_sel = 0;
             strncpy(modloader, "vanilla", sizeof(modloader) - 1);
+            if (!fetch_ok)
+              snprintf(notice, sizeof(notice),
+                       "Failed to fetch Fabric loader versions; mod loader "
+                       "reset to vanilla.");
           }
         }
         // Forge / NeoForge：选择版本
@@ -164,6 +187,7 @@ void install_page(VersionState *vstate, ConfigState *cstate) {
         if (modloader_sel >= 2 && selected_version[0]) {
           const ForgeConfig *pick_fcfg =
               (modloader_sel == 2) ? &FORGE_CFG : &NEOFORGE_CFG;
+          const char *flabel = (modloader_sel == 2) ? "Forge" : "NeoForge";
           // 构建 Maven URL（group_id 中 . → /）
           char gpath[256];
           snprintf(gpath, sizeof(gpath), "%s", pick_fcfg->group_id);
@@ -173,7 +197,15 @@ void install_page(VersionState *vstate, ConfigState *cstate) {
           char murl[1024];
           snprintf(murl, sizeof(murl), "https://%s/%s/%s/maven-metadata.xml",
                    pick_fcfg->maven_base, gpath, pick_fcfg->artifact_id);
+          // 元数据只有几十~几百 KB：给超时，主机不可达时立即失败而不是卡死
           HttpOpts opts = {0};
+          opts.connect_timeout_sec = 10;
+          opts.max_time_sec = 30;
+          mvprintw(row - 2, 4, "Fetching %s versions from %s ...", flabel,
+                   pick_fcfg->maven_base);
+          clrtoeol();
+          refresh();
+          int fetch_ok = 0;
           if (http_download_file(murl, "/tmp/tmcl_forge_meta.xml", &opts) ==
               HTTP_OK) {
             char *mdata = file_read_all("/tmp/tmcl_forge_meta.xml");
@@ -184,18 +216,24 @@ void install_page(VersionState *vstate, ConfigState *cstate) {
                   /*neoforge_mode=*/(modloader_sel == 3), types[s.type_sel]);
               free(mdata);
               if (fvers && fcount > 0) {
+                fetch_ok = 1;
                 forge_ver = pick_forge_version(fvers, fcount, pick_fcfg);
                 for (int i = 0; i < fcount; i++)
                   free(fvers[i]);
-                free(fvers);
               }
+              free(fvers);
             }
-            remove("/tmp/tmcl_forge_meta.xml");
           }
+          remove("/tmp/tmcl_forge_meta.xml");
           if (!forge_ver) {
             // 获取失败或用户取消 → 回退到 vanilla
             modloader_sel = 0;
             strncpy(modloader, "vanilla", sizeof(modloader) - 1);
+            if (!fetch_ok)
+              snprintf(notice, sizeof(notice),
+                       "Failed to fetch %s versions from %s; mod loader reset "
+                       "to vanilla.",
+                       flabel, pick_fcfg->maven_base);
           }
         }
         break;

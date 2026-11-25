@@ -1,5 +1,39 @@
 # TMCL 开发日志
 
+## 2026-11-25 — 修复 NeoForge 选择版本时卡死
+
+分支 `fix/forge-meta-hang`。
+
+### 问题
+- 安装页选 modloader 为 neoforge 后界面卡住数分钟，无任何提示
+- 根因：`maven.neoforged.net` 在本机网络被 DNS 污染（解析到
+  `31.13.83.34` / `2a03:2880:f127:83:face:b00c:0:25de`），连不上
+- `install_page` 拉 maven-metadata.xml 时用 `HttpOpts opts = {0}`，不传
+  `--connect-timeout`，curl 在连接阶段按默认值等好几分钟；期间界面不刷新、
+  失败后还静默回退 vanilla，用户只看到「卡住」
+
+### 变更
+- ✅ `src/common/http.c`：`HttpOpts.connect_timeout_sec` 为 0 时兜底
+  `--connect-timeout 15`（`HTTP_DEFAULT_CONNECT_TIMEOUT`），三个请求构建器
+  统一走 `connect_timeout()`；`http.h` 注释同步
+- ✅ `src/version/install.c`：拉 Forge/NeoForge 元数据前先在底部打
+  `Fetching Forge versions from <maven> ...` 并 `refresh()`；本次请求单独设
+  连接超时 10s / 总超时 30s
+- ✅ 取版本失败时不再静默：modloader 回退 vanilla 的同时，安装页底部用红色
+  (`COLOR_PAIR(1)`) 提示 `Failed to fetch NeoForge versions from <maven>; mod
+  loader reset to vanilla.`；manifest 拉取失败同样提示
+- ✅ `src/version/install_ui.c` 的 manifest 请求、`src/version/forge_meta.c`
+  的 Fabric loader 元数据请求也补上超时（10s 连接 / 30~60s 总时长）
+
+### 验证
+- 新增测试 `superpowers/fixes/2026-11-25-neoforge-hang/test_http_timeout.c`
+  （不入库）：假 curl 记录 argv，断言默认带 `--connect-timeout 15`、默认不传
+  `--max-time`、显式值按值传递；RED → GREEN `all checks passed`
+- `make clean && make` 0 warning 0 error
+- 已有测试复跑：`test_log.c` / `test_assets.c` / `test_blank.c` 全绿
+- 本机实测：修复前对 `maven.neoforged.net` 的 curl 无超时会阻塞 >60s，修复后
+  10s 内返回失败并显示提示（主机本身不可达，属外部网络限制）
+
 ## 2026-11-25 — CLI 输出规范化（log 模块）
 
 分支 `refactor/cli-output`（尚未合并）。

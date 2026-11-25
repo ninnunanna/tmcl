@@ -95,7 +95,10 @@ int fetch_versions(InstallState *s, const char *type_filter) {
   cleanup_install(s);
 
   const char *tmp = "/tmp/tmcl_manifest.json";
+  // manifest 只有几百 KB：连不上时别让安装页无限等
   HttpOpts opts = {0};
+  opts.connect_timeout_sec = 10;
+  opts.max_time_sec = 60;
   if (http_download_file(MANIFEST_URL, tmp, &opts) != HTTP_OK)
     return 0;
 

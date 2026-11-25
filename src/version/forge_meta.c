@@ -48,7 +48,10 @@ char **fabric_loader_versions(const char *mc_version, int *count_out) {
   snprintf(url, sizeof(url),
            "https://meta.fabricmc.net/v2/versions/loader/%s", mc_version);
 
+  // 元数据很小：主机不可达时快速失败，别让 TUI 无限等
   HttpOpts opts = {0};
+  opts.connect_timeout_sec = 10;
+  opts.max_time_sec = 30;
   if (http_download_file(url, tmp, &opts) != HTTP_OK)
     return NULL;
 
