@@ -14,6 +14,7 @@
 #include "common/file.h"
 #include "common/http.h"
 #include "common/json.h"
+#include "common/log.h"
 
 // Forge processor 执行期间，installer jar 和 MC 版本信息
 char g_installer_path[1024];
@@ -45,10 +46,23 @@ void do_forge_install(ConfigState *cstate, const char *mc_version,
   if (asset_threads < 1)
     asset_threads = 96;
 
-  printf("\n=== Installing %s (%s / %s) ===\n", custom_name, mc_version,
-         fcfg->artifact_id);
-  printf("    Threads: %d (libs) / %d (assets)\n\n", num_threads,
-         asset_threads);
+  // 收尾行据此三态打印：0 = 成功，1 = 用户取消，2 = 失败
+  int rc = 0;
+  int vi_owned = 0; // version_info 是否需要单独释放
+  char *chosen_forge_ver = NULL;
+  char installer_path[600] = {0};
+  char vanilla_json_path[600] = {0};
+  DlTask *tasks = NULL;
+  cJSON *install_profile = NULL;
+  cJSON *version_info = NULL;
+  cJSON *vanilla = NULL;
+  char **failed_names = NULL;
+  int failed_count = 0;
+
+  log_task(LOG_INFO, "Installing " B("%s") " (%s / %s)", custom_name,
+           mc_version, fcfg->artifact_id);
+  log_note("Threads: " B("%d") " (libs) / " B("%d") " (assets)", num_threads,
+           asset_threads);
 
   // 创建版本目录
   char version_dir[512];
@@ -68,33 +82,35 @@ void do_forge_install(ConfigState *cstate, const char *mc_version,
       *p = '/';
 
   // ---- Phase 0: 确定 Forge/NeoForge 版本 ----
-  char *chosen_forge_ver = NULL;
   if (forge_version && forge_version[0]) {
     // 版本已在 install_page 中预先选定
     chosen_forge_ver = strdup(forge_version);
-    if (!chosen_forge_ver)
-      goto done;
-    printf("  %s version: %s (pre-selected)\n", fcfg->artifact_id,
-           chosen_forge_ver);
+    if (!chosen_forge_ver) {
+      log_step(LOG_ERR, "ERROR: out of memory");
+      rc = 2;
+      goto forge_cancelled;
+    }
   } else {
     // 拉取 Maven metadata，让用户选择版本
     char meta_url[1024];
     snprintf(meta_url, sizeof(meta_url), "https://%s/%s/%s/maven-metadata.xml",
              fcfg->maven_base, group_path, fcfg->artifact_id);
 
-    printf("  Fetching %s versions...\n", fcfg->artifact_id);
+    log_step(LOG_INFO, "Fetching " B("%s") " versions", fcfg->artifact_id);
     HttpOpts opts = {0};
     if (http_download_file(meta_url, "/tmp/tmcl_forge_meta.xml", &opts) !=
         HTTP_OK) {
-      printf("ERROR: Failed to fetch Maven metadata.\n");
-      goto done;
+      log_step(LOG_ERR, "ERROR: failed to fetch Maven metadata");
+      rc = 2;
+      goto forge_cancelled;
     }
 
     char *mdata = file_read_all("/tmp/tmcl_forge_meta.xml");
     if (!mdata) {
       remove("/tmp/tmcl_forge_meta.xml");
-      printf("ERROR: Failed to read Maven metadata.\n");
-      goto done;
+      log_step(LOG_ERR, "ERROR: failed to read Maven metadata");
+      rc = 2;
+      goto forge_cancelled;
     }
 
     int fver_count = 0;
@@ -104,9 +120,10 @@ void do_forge_install(ConfigState *cstate, const char *mc_version,
     free(mdata);
     remove("/tmp/tmcl_forge_meta.xml");
     if (!fversions || fver_count == 0) {
-      printf("ERROR: No %s versions found for MC %s\n", fcfg->artifact_id,
-             mc_version);
-      goto done;
+      log_step(LOG_ERR, "ERROR: no " B("%s") " versions found for MC " B("%s"),
+               fcfg->artifact_id, mc_version);
+      rc = 2;
+      goto forge_cancelled;
     }
 
     chosen_forge_ver = pick_forge_version(fversions, fver_count, fcfg);
@@ -114,44 +131,42 @@ void do_forge_install(ConfigState *cstate, const char *mc_version,
       free(fversions[i]);
     free(fversions);
     if (!chosen_forge_ver) {
-      printf("  Cancelled by user.\n");
-      goto done;
+      log_step(LOG_WARN, "warning: cancelled by user");
+      rc = 1;
+      goto forge_cancelled;
     }
-    printf("  Selected: %s %s\n", fcfg->artifact_id, chosen_forge_ver);
   }
 
   // ---- Phase 1: 下载 installer jar 并提取 install_profile.json ----
-  char installer_path[600];
   if (forge_download_installer(fcfg, group_path, chosen_forge_ver,
                                "/tmp/tmcl_forge_installer_",
                                installer_path, sizeof(installer_path)) != 0) {
-    free(chosen_forge_ver);
-    goto done;
+    rc = 2;
+    goto forge_cancelled;
   }
   // 保存到全局变量，供 resolve_data_value 的 {INSTALLER} / jar 内部文件提取使用
   snprintf(g_installer_path, sizeof(g_installer_path), "%s", installer_path);
   snprintf(g_mc_version, sizeof(g_mc_version), "%s", mc_version);
 
-  printf("  Extracting install_profile.json...\n");
-  cJSON *install_profile = forge_extract_install_profile(installer_path);
+  log_step(LOG_INFO, "Extracting " B("install_profile.json"));
+  install_profile = forge_extract_install_profile(installer_path);
   if (!install_profile) {
-    remove(installer_path);
-    free(chosen_forge_ver);
-    goto done;
+    rc = 2;
+    goto forge_cancelled;
   }
 
-  cJSON *version_info = cJSON_GetObjectItem(install_profile, "versionInfo");
+  version_info = cJSON_GetObjectItem(install_profile, "versionInfo");
   cJSON *profile_libs = cJSON_GetObjectItem(install_profile, "libraries");
   cJSON *processors = cJSON_GetObjectItem(install_profile, "processors");
   cJSON *data = cJSON_GetObjectItem(install_profile, "data");
-  int vi_owned = 0; // version_info 是否需要单独释放
 
   // 新格式（Forge 1.20+）：versionInfo 在 jar 内独立文件中，通过 "json"
   // 键指定路径
   if (!version_info) {
     cJSON *jpath = cJSON_GetObjectItem(install_profile, "json");
     if (jpath && cJSON_IsString(jpath)) {
-      printf("  New installer format: extracting %s...\n", jpath->valuestring);
+      log_step(LOG_INFO, "Extracting " B("%s") " from installer",
+               jpath->valuestring);
       // zip 内部路径不以 / 开头，去掉前导 /
       const char *inner_path = jpath->valuestring;
       while (*inner_path == '/')
@@ -190,59 +205,51 @@ void do_forge_install(ConfigState *cstate, const char *mc_version,
       }
     }
     if (!version_info) {
-      printf("ERROR: install_profile.json missing 'versionInfo'.\n");
-      remove(installer_path);
-      cJSON_Delete(install_profile);
-      free(chosen_forge_ver);
-      goto done;
+      log_step(LOG_ERR, "ERROR: install_profile.json missing 'versionInfo'");
+      rc = 2;
+      goto forge_cancelled;
     }
   }
 
   // ---- Phase 2: 下载原版 vanilla JSON ----
-  printf("  Downloading vanilla JSON...\n");
-  char vanilla_json_path[600];
+  log_step(LOG_INFO, "Downloading vanilla JSON");
   snprintf(vanilla_json_path, sizeof(vanilla_json_path),
            "/tmp/tmcl_vanilla_%s.json", mc_version);
   if (dl_one(vanilla_url, vanilla_json_path, "vanilla JSON") != 0) {
-    printf("ERROR: Failed to download vanilla JSON.\n");
+    log_step(LOG_ERR, "ERROR: failed to download vanilla JSON");
+    rc = 2;
     goto forge_cancelled;
   }
 
   // 读取 vanilla JSON 到内存
-  cJSON *vanilla = json_read_file(vanilla_json_path);
+  vanilla = json_read_file(vanilla_json_path);
   if (!vanilla) {
-    printf("ERROR: Failed to parse vanilla JSON.\n");
+    log_step(LOG_ERR, "ERROR: failed to parse vanilla JSON");
+    rc = 2;
     goto forge_cancelled;
   }
 
   // ---- Phase 3: 收集所有下载任务 ----
-  DlTask *tasks = malloc(8192 * sizeof(DlTask));
+  tasks = malloc(8192 * sizeof(DlTask));
+  if (!tasks) {
+    log_step(LOG_ERR, "ERROR: out of memory");
+    rc = 2;
+    goto forge_cancelled;
+  }
   int tcount = 0;
   // 8192 slots is far beyond practical max (~200 files), so no bounds check
   // needed
 
   // a) 原版 libraries（从 vanilla JSON）
   cJSON *v_libs = cJSON_GetObjectItem(vanilla, "libraries");
-  int vlib_count = 0;
   if (v_libs && cJSON_IsArray(v_libs)) {
     cJSON *lib;
     cJSON_ArrayForEach(lib, v_libs) {
-      if (lib_rules_ok(cJSON_GetObjectItem(lib, "rules")))
-        vlib_count++;
-    }
-    int cur = 0;
-    cJSON_ArrayForEach(lib, v_libs) {
       if (!lib_rules_ok(cJSON_GetObjectItem(lib, "rules")))
         continue;
-      cur++;
       DlTask *t = &tasks[tcount];
-      if (build_lib_task(t, lib, mcdir)) {
-        char lbl[350]; // 前缀(≤26) + label(299) 最坏 326
-        snprintf(lbl, sizeof(lbl), "[%d/%d] %s", cur, vlib_count, t->label);
-        snprintf(t->label, sizeof(t->label), "%.*s",
-                 (int)sizeof(t->label) - 1, lbl); // lbl 可长于 label，按 label 容量截断
+      if (build_lib_task(t, lib, mcdir))
         tcount++;
-      }
     }
   }
 
@@ -277,13 +284,8 @@ void do_forge_install(ConfigState *cstate, const char *mc_version,
         cJSON_AddStringToObject(lib, "url", lib_url);
       }
       DlTask *t = &tasks[tcount];
-      if (build_lib_task(t, lib, mcdir)) {
-        char lbl[350]; // 前缀(≤26) + label(299) 最坏 326
-        snprintf(lbl, sizeof(lbl), "[%s] %s", fcfg->artifact_id, t->label);
-        snprintf(t->label, sizeof(t->label), "%.*s",
-                 (int)sizeof(t->label) - 1, lbl); // lbl 可长于 label，按 label 容量截断
+      if (build_lib_task(t, lib, mcdir))
         tcount++;
-      }
     }
   }
 
@@ -300,13 +302,8 @@ void do_forge_install(ConfigState *cstate, const char *mc_version,
         cJSON_AddStringToObject(lib, "url", lib_url);
       }
       DlTask *t = &tasks[tcount];
-      if (build_lib_task(t, lib, mcdir)) {
-        char lbl[350]; // 前缀(≤26) + label(299) 最坏 326
-        snprintf(lbl, sizeof(lbl), "[%s] %s", fcfg->artifact_id, t->label);
-        snprintf(t->label, sizeof(t->label), "%.*s",
-                 (int)sizeof(t->label) - 1, lbl); // lbl 可长于 label，按 label 容量截断
+      if (build_lib_task(t, lib, mcdir))
         tcount++;
-      }
     }
   }
 
@@ -329,14 +326,13 @@ void do_forge_install(ConfigState *cstate, const char *mc_version,
   }
 
   // ---- Phase 4: 并行下载所有文件 ----
-  printf("  Downloading %d files...\n\n", tcount);
+  log_step(LOG_INFO, "Downloading " B("%d") " libraries", tcount);
   dl_parallel(tasks, tcount, 8);
 
   // 重试失败的文件
-  char **failed_names = NULL;
-  int failed_count = 0;
   if (g_cancel) {
-    printf("\n  Cancelled by user, skipping retries.\n");
+    log_step(LOG_WARN, "warning: cancelled by user, skipping retries");
+    rc = 1;
     goto forge_cancelled;
   }
   for (int rtry = 0; rtry < MAX_RETRIES && !g_cancel; rtry++) {
@@ -353,20 +349,22 @@ void do_forge_install(ConfigState *cstate, const char *mc_version,
   }
 
   if (failed_count > 0 && !g_cancel) {
-    printf("\n=== %d file(s) failed to download ===\n\n", failed_count);
+    log_step(LOG_ERR, "ERROR: " B("%d") " file(s) failed to download",
+             failed_count);
     for (int i = 0; i < failed_count; i++) {
-      printf("  FAILED: %s\n", failed_names[i]);
+      log_phase(LOG_ERR, "%s", failed_names[i]);
       free(failed_names[i]);
     }
     free(failed_names);
     failed_names = NULL;
     failed_count = 0;
+    rc = 2;
   }
 
   // ---- Phase 5: 顺序执行 processors ----
   if (!g_cancel && processors && cJSON_IsArray(processors)) {
     int ptotal = cJSON_GetArraySize(processors);
-    printf("\n  Running %d processor(s)...\n\n", ptotal);
+    log_step(LOG_INFO, "Start to run " B("%d") " processors", ptotal);
     cJSON *outputs = NULL;
     cJSON *proc;
     int pi = 0;
@@ -374,14 +372,24 @@ void do_forge_install(ConfigState *cstate, const char *mc_version,
       if (g_cancel)
         break;
       pi++;
-      printf("  [%d/%d]", pi, ptotal);
+      // processor 名优先取 jar 坐标，缺省回退到主类名
+      cJSON *pjar = cJSON_GetObjectItem(proc, "jar");
+      cJSON *pclass = cJSON_GetObjectItem(proc, "class");
+      const char *pname = "processor";
+      if (pjar && cJSON_IsString(pjar)) {
+        pname = pjar->valuestring;
+      } else if (pclass && cJSON_IsString(pclass)) {
+        pname = pclass->valuestring;
+      }
+      log_phase(LOG_INFO, "[%d/%d] %s", pi, ptotal, pname);
       if (run_forge_processor(proc, mcdir, version_dir, custom_name, data,
                               &outputs) != 0) {
-        printf("  ERROR: Processor %d failed.\n", pi);
+        log_phase(LOG_ERR, "ERROR: processor " B("%d") " failed", pi);
         if (outputs)
           cJSON_Delete(outputs);
         // 继续执行后续 processor（有些 processor 可选）
         outputs = NULL;
+        rc = 2;
       }
     }
     if (outputs)
@@ -393,10 +401,11 @@ void do_forge_install(ConfigState *cstate, const char *mc_version,
 
   // ---- Phase 6: 生成自包含 version JSON ----
   if (!g_cancel) {
-    printf("\n  Merging version JSON...\n");
+    log_step(LOG_INFO, "Merging version JSON");
     if (merge_forge_version_json(vanilla, version_info, custom_name, mc_version,
                                  modloader, chosen_forge_ver, json_path) != 0) {
-      printf("ERROR: Failed to merge version JSON.\n");
+      log_step(LOG_ERR, "ERROR: failed to merge version JSON");
+      rc = 2;
     }
   }
 
@@ -406,7 +415,7 @@ void do_forge_install(ConfigState *cstate, const char *mc_version,
                     &failed_count);
 
 forge_cancelled:
-  // 清理
+  // 清理（早期失败路径下指针可能为 NULL，free(NULL) 安全）
   free(tasks);
   cJSON_Delete(vanilla);
   if (vi_owned)
@@ -417,23 +426,28 @@ forge_cancelled:
 
   // 打印失败总结
   if (failed_count > 0 && !g_cancel) {
-    printf("\n=== %d file(s) failed to download ===\n\n", failed_count);
+    log_step(LOG_ERR, "ERROR: " B("%d") " file(s) failed to download",
+             failed_count);
     for (int i = 0; i < failed_count; i++) {
-      printf("  FAILED: %s\n", failed_names[i]);
+      log_phase(LOG_ERR, "%s", failed_names[i]);
       free(failed_names[i]);
     }
     free(failed_names);
-    printf("\nYou may run the installer again to retry missing files.\n");
+    log_note("run the installer again to retry missing files");
   }
 
-  printf("\n=== Installation complete: %s ===\n", custom_name);
-  if (g_cancel)
-    printf("  (cancelled by user)\n");
+  // 收尾行三态：完成 / 失败 / 取消
+  if (g_cancel && rc != 2)
+    log_task(LOG_WARN, "Installation cancelled: " B("%s"), custom_name);
+  else if (rc != 0 || g_cancel)
+    log_task(LOG_ERR, "ERROR: Installation failed: " B("%s"), custom_name);
+  else
+    log_task(LOG_OK, "Installation complete: " B("%s"), custom_name);
+
   printf("Press Enter to return...\n");
   while (getchar() != '\n') {
   }
 
-done:
   sa.sa_handler = SIG_DFL;
   sigaction(SIGINT, &sa, NULL);
 }
