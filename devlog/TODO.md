@@ -228,3 +228,4 @@ NeoForge 是 Forge 的后继者（社区分裂产物），启动机制与 Forge 
 - [ ] quilt 加载器：安装器与 `init_versions` 不认 quilt，目前只作为模组筛选条件存在
 - [ ] 版本级 `memory` 输入校验：现在走 `atoi()`，填 `abc` 会得到 `-Xmx0m`（全局有 `strtol` 校验）
 - [ ] 固定长度字段的 `strncpy` 统一改成 `snprintf`，去掉 `Makefile` 里的 `-Wno-stringop-truncation`
+- [ ] makepkg 传 `-D_FORTIFY_SOURCE=3` 时还有 22 条 `-Wunused-result`（`asprintf` 16、`system` 5、`fgets` 1），逐处补返回值检查

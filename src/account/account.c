@@ -129,13 +129,14 @@ static char *js_get_str(cJSON *j, const char *key) {
 // Step 3: Xbox Live 认证
 static char *ms_xbox_auth(const char *ms_token, int *status_out) {
   char *post = NULL;
-  asprintf(
-      &post,
-      "{\"Properties\":{\"AuthMethod\":\"RPS\",\"SiteName\":\"user.auth."
-      "xboxlive.com\","
-      "\"RpsTicket\":\"d=%s\"},\"RelyingParty\":\"http://auth.xboxlive.com\","
-      "\"TokenType\":\"JWT\"}",
-      ms_token);
+  if (asprintf(
+          &post,
+          "{\"Properties\":{\"AuthMethod\":\"RPS\",\"SiteName\":\"user.auth."
+          "xboxlive.com\","
+          "\"RpsTicket\":\"d=%s\"},\"RelyingParty\":\"http://auth.xboxlive.com\","
+          "\"TokenType\":\"JWT\"}",
+          ms_token) < 0)
+    post = NULL;
   if (!post)
     return NULL;
   int status = 0;
@@ -826,10 +827,11 @@ fail_with_at:
 static int ms_refresh(const char *refresh_token, char *mc_token_out,
                       size_t mc_token_sz) {
   char *post = NULL;
-  asprintf(&post,
-           "grant_type=refresh_token&client_id=%s&refresh_token=%s"
-           "&scope=%s",
-           MICROSOFT_CLIENT_ID, refresh_token, MS_SCOPE);
+  if (asprintf(&post,
+               "grant_type=refresh_token&client_id=%s&refresh_token=%s"
+               "&scope=%s",
+               MICROSOFT_CLIENT_ID, refresh_token, MS_SCOPE) < 0)
+    post = NULL;
   if (!post)
     return -1;
 
