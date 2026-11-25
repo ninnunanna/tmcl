@@ -1,9 +1,11 @@
-# CLI 输出规范（v1 草案）
+# CLI 输出规范（v1）
 
-> 状态：**已定稿待实施**。本文只定义规范，不改代码。实施时按第 8 节清单逐文件替换。
+> 状态：**已实施**（2026-11-25，分支 `refactor/cli-output`）。`src/common/log.{c,h}`
+> 提供全套接口，7 个文件的 131 处 `printf` 已收敛到 5 处交互提示（`Press Enter`
+> 之类），其余输出统一走 `log_task` / `log_step` / `log_phase` / `log_note` /
+> `log_item`。
 >
-> 现有输出散落在 7 个文件、131 处 `printf`，三套文案混用（`=== xxx ===` 横幅、
-> `ERROR:` 19 处 + 缩进版 `  ERROR:` 6 处、2 空格缩进步骤行）。本规范统一为一套。
+> 规范正文（第 1–7 节）保持不变，第 8 节是逐文件对照表，第 9 节记录实现。
 
 ## 1. 三级结构
 
@@ -231,7 +233,7 @@ printf("\033[1;31m => \033[0mERROR: %d file(s) failed to download\n");
 `printf` 拼成**（§6），遇到就合并成一次输出。全项目 131 处里，`forge_common.c`
 的 19 处与 `version.c` 的 authlib-injector / signal 两处必须一起改，否则层级会断。
 
-## 9. 实施建议（未改代码）
+## 9. 实现（已完成）
 
 新增 `src/common/log.{c,h}`，把前缀、颜色、锁、`isatty` 判断收敛在这里：
 
@@ -255,7 +257,15 @@ log_task(LOG_INFO, "Installing " B("%s") " (%s)", name, ver);
 
 这样保持单次 `vsnprintf`、天然线程安全，也不必引入新的格式化实现。
 
-`Makefile` 的 `SRC` 需加入 `src/common/log.c`（`make clean && make` 重编）。
+实现要点：
+
+- 每行在栈上 `vsnprintf` 组完整行（上限 `LOG_LINE_MAX` 1024，截断时补
+  `\033[0m`），再加锁一次 `fwrite` + `fflush`，96 线程并发也不会撕裂。
+- 开关每次调用现算：`NO_COLOR` 非空 / `TERM` 为空或 `dumb` / `stdout` 不是
+  终端 → 全部关闭（连 `B()` 的加粗也丢弃）。
+- `Makefile` 用 `$(wildcard src/common/*.c)` 自动收录 `log.c`，无需改动。
+- `CMD:` 行由调用方拼成一块后交给 `log_note`，超长由 log 层截断到单行上限。
+- 逐文件 `FAIL` 保持行尾（第 11 节的待定项按本文档选择定案）。
 
 ## 10. 非目标
 
@@ -268,6 +278,9 @@ log_task(LOG_INFO, "Installing " B("%s") " (%s)", name, ver);
   得另加子进程重定向开关，那是独立的一项工作。
 
 ## 11. 待定项
+
+> 下列前两条已在实现时定案（逐项 `FAIL` 保持行尾；`CMD:` 由 log 层截断成单行，
+> 未加 `TMCL_DEBUG` 开关），余项仍按原样保留。
 
 - 逐项行的 `FAIL` 放在**行尾**（本文档的选择），若更希望放计数器后面
   （`  (37/2114) FAIL com.example:broken:1.0`）再改，只影响 `log_item()`。

@@ -35,6 +35,7 @@ src/
 ├── common/
 │   ├── http.c,h        # 公共 HTTP：fork/exec curl、内存响应/文件下载、取消
 │   ├── json.c,h        # JSON 文件读写（json_read_file / json_write_file）
+│   ├── log.c,h         # CLI 输出：==> / => / -> 三级结构、颜色、加粗、线程安全
 │   └── file.c,h        # 文件读取与父目录创建
 ├── home/home.c,h       # Home 页：固定版本 / 最近游玩快速启动
 ├── version/
@@ -181,7 +182,7 @@ Microsoft：device code（`nodelay` 轮询，这是全项目唯一的非阻塞�
 
 ### ncurses 生命周期
 
-`begin_version`、`do_install`、`check_complete` 会 `endwin()` 后用 `printf` 打日志。返回主循环后 `isendwin()` 为真 → 重新 `initscr()` 并刷新 `init_versions` 与 `home_init`。子函数里不要再调 `initscr()`；需要光标/回显时用 `echo()`/`curs_set(1)` 并成对还原。
+`begin_version`、`do_install`、`check_complete` 会 `endwin()` 后用 `src/common/log.h` 打日志。返回主循环后 `isendwin()` 为真 → 重新 `initscr()` 并刷新 `init_versions` 与 `home_init`。子函数里不要再调 `initscr()`；需要光标/回显时用 `echo()`/`curs_set(1)` 并成对还原。
 
 ## 代码约定
 
@@ -191,6 +192,7 @@ Microsoft：device code（`nodelay` 轮询，这是全项目唯一的非阻塞�
 - 内存：每个 `malloc` 都要有 `free`，各模块提供 `*_cleanup`；临时参数用 `tofree` 池集中释放。
 - 头文件：`#ifndef`/`#define`/`#endif` 保护，宏名对应文件名（如 `CONFIG_H`）。
 - 没有格式化或 lint 配置，跟随所在文件既有风格。
+- **CLI 输出统一走 `src/common/log.h`**：`log_task`（`==>` 大任务）/ `log_step`（` =>` 步骤）/ `log_phase`（`  ->` 阶段）/ `log_note`（附加信息）/ `log_item`（逐文件结果），加粗用 `B("%s")`。不要新增裸 `printf`，只有 `Press Enter to return` 这类交互提示例外。每个 `==>` 必须在所有失败/取消出口闭合。规范见 `docs/cli-output-style.md`。
 
 ### 常见模式
 
@@ -236,7 +238,7 @@ void xxx_page(int ch, int *middlep, XxxState *state) {
 | 文件 | 内容 |
 |------|------|
 | [account-system.md](docs/account-system.md) | 账户系统：四种登录类型、token 刷新链、离线 UUID v3、`accounts.json` 格式 |
-| [cli-output-style.md](docs/cli-output-style.md) | CLI/日志输出规范：`==>` / ` =>` / ` ->` 三级结构、配色、线程安全 — **已定稿，待实施** |
+| [cli-output-style.md](docs/cli-output-style.md) | CLI/日志输出规范：`==>` / ` =>` / ` ->` 三级结构、配色、线程安全 — **已实施** |
 | [version-config.md](docs/version-config.md) | 版本级配置：`java_path` 三态与优先级、memory 校验、JVM Args、子页布局与 Java 选择器 |
 
 写 `docs/` 的规矩：中文、结论先行、给出可执行的清单；规范类文档开头标实施状态

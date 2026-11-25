@@ -1,5 +1,37 @@
 # TMCL 开发日志
 
+## 2026-11-25 — CLI 输出规范化（log 模块）
+
+分支 `refactor/cli-output`（尚未合并）。
+
+### 问题
+- 输出散在 7 个文件、131 处 `printf`，三套文案混用：`=== xxx ===` 横幅、
+  `ERROR:` 与缩进版 `  ERROR:`、2 空格缩进步骤行
+- 已有半套硬编码 ANSI（`install_fetch.c` 的 `\033[32mOK`、`version.c` 的
+  `OK`/`FAIL`），重定向到文件会把控制字符写进日志
+- 多线程下载里用多次 `printf` 拼一行，96 线程下颜色码会和文字交错
+
+### 变更
+- ✅ 新增 `src/common/log.{c,h}`：`log_task` / `log_step` / `log_phase` /
+  `log_sub` / `log_note` / `log_item` 与 `B()` 加粗标记；栈上组整行 + 互斥锁
+  下一次 `fwrite`；`NO_COLOR`、`TERM=dumb`、非终端自动降级为纯文本
+- ✅ 按 `docs/cli-output-style.md` 改造 7 个文件：`install_fetch.c`、
+  `forge_modern.c`、`forge_common.c`、`forge_legacy.c`、`install_vanilla.c`、
+  `version.c`、`mod_version_page.c`；`printf` 从 131 处降到 5 处（全是
+  `Press Enter` 之类的交互提示）
+- ✅ 补齐层级闭合：`begin_version` 的 fork/waitpid 失败、`do_install` 的
+  「未选 Fabric loader」等出口都会打收尾 `==>`
+- ✅ `AGENTS.md` 补 log 模块的位置与使用约定，`devlog/TODO.md` 勾选清单
+
+### 验证
+- ✅ `make clean && make` 0 warning
+- ✅ `grep -rn 'printf(' src/` 仅剩 5 处交互提示；`grep -rn '\033' src/`
+  只命中 `log.c`
+- ✅ `.superpowers/sdd/2026-11-25-cli-output/test_log.c` 6 组断言全过
+  （pipe/pty 逐字节比对、`NO_COLOR`、`TERM=dumb`、5000 字符截断、4 线程×200 行）
+- ⏳ 真终端走一遍启动 / 安装 / 模组下载，确认颜色与层级（待用户复验）
+
+
 ## 2026-11-24 — Yggdrasil 角色绑定（LittleSkin 未绑定令牌）
 
 分支 `fix/littleskin-profile-binding`。

@@ -191,17 +191,18 @@ NeoForge 是 Forge 的后继者（社区分裂产物），启动机制与 Forge 
 
 ---
 
-## CLI 输出规范化（规范已定，待实施）
+## CLI 输出规范化（已实施，待真终端复验）
 
 统一成 `==>` / ` =>` / ` ->` 三级结构，只染箭头 + 加粗关键信息。完整规范见
-`docs/cli-output-style.md`。改造范围：7 个文件 131 处 `printf`。
+`docs/cli-output-style.md`。改造范围：7 个文件 131 处 `printf`，现只剩 5 处交互提示。
 
-- [ ] 新增 `src/common/log.{c,h}`：`log_task` / `log_step` / `log_phase` / `log_sub` / `log_note` / `log_item`，`isatty` + `NO_COLOR` 降级，互斥锁 + 单次 `fwrite` 保证线程安全
-- [ ] `Makefile` 的 `SRC` 加入 `src/common/log.c`
-- [ ] `forge_modern.c` / `forge_legacy.c`（54 处）：换成新文案，删掉 `pre-selected` / `Selected` 这类 TUI 已选信息的重复打印
-- [ ] `install_fetch.c`（11 处）：逐项行改 `(n/total) label`，去掉 `OK`，失败行尾加红 `FAIL`
-- [ ] `install_vanilla.c`（16 处）、`version.c`（27 处，含启动与 check&complete）、`mod_version_page.c`（4 处）
-- [ ] 验证：`make clean && make` 0 warning；`./tmcl > /tmp/out.txt` 确认无 ANSI 残留；真终端跑一遍安装 + 启动
+- [x] 新增 `src/common/log.{c,h}`：`log_task` / `log_step` / `log_phase` / `log_sub` / `log_note` / `log_item`，`isatty` + `NO_COLOR` 降级，互斥锁 + 单次 `fwrite` 保证线程安全
+- [x] `Makefile` 的 `$(wildcard src/common/*.c)` 自动收录 `log.c`，无需改动
+- [x] `forge_modern.c` / `forge_legacy.c`（54 处）：换成新文案，删掉 `pre-selected` / `Selected` 这类 TUI 已选信息的重复打印
+- [x] `install_fetch.c`（11 处）：逐项行改 `(n/total) label`，去掉 `OK`，失败行尾加红 `FAIL`
+- [x] `install_vanilla.c`（16 处）、`version.c`（27 处，含启动与 check&complete）、`mod_version_page.c`（4 处）
+- [x] 验证：`make clean && make` 0 warning；`grep -rn '\033' src/` 只命中 `log.c`；`NO_COLOR` / 非 tty 下输出纯文本（`test_log.c` 6 组断言全过）
+- [ ] 真终端跑一遍安装 + 启动 + 模组下载，确认颜色与层级符合 `docs/cli-output-style.md` 第 4 节样张
 
 ---
 
