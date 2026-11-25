@@ -863,13 +863,15 @@ void begin_version(VersionState *state, ConfigState *ConfigState) {
 
   // ---- 执行 ----
   if (chdir(gdir) != 0) {
-    perror("chdir failed");
+    log_phase(LOG_WARN, "warning: could not change to game directory: " B("%s"),
+              strerror(errno));
   }
 
   pid_t pid = fork();
   if (pid == 0) {
     execvp(args[0], args);
-    perror("execvp failed");
+    log_phase(LOG_ERR, "ERROR: failed to start Java: " B("%s"),
+              strerror(errno));
     exit(1);
   } else if (pid > 0) {
     log_note("Minecraft running (PID: " B("%d") ")", pid);
@@ -891,9 +893,11 @@ void begin_version(VersionState *state, ConfigState *ConfigState) {
                  WTERMSIG(status));
       }
     } else {
+      log_task(LOG_ERR, "ERROR: failed to wait for Minecraft process");
       perror("waitpid failed");
     }
   } else {
+    log_task(LOG_ERR, "ERROR: failed to start Minecraft process");
     perror("fork failed");
   }
 
