@@ -39,10 +39,11 @@ void do_install(ConfigState *cstate, const char *version_id,
 
   // 任务头必须先于任何失败出口打印，否则收尾行会没有对应的开头
   if (strcmp(modloader, "fabric") == 0)
-    log_task(LOG_INFO, "Installing " B("%s") " (%s / fabric)", custom_name,
-             version_id);
+    log_task_open(LOG_INFO, "Installing " B("%s") " (%s / fabric)",
+                  custom_name, version_id);
   else
-    log_task(LOG_INFO, "Installing " B("%s") " (%s)", custom_name, version_id);
+    log_task_open(LOG_INFO, "Installing " B("%s") " (%s)", custom_name,
+                  version_id);
   log_note("Threads: " B("%d") " (libs) / " B("%d") " (assets)", num_threads,
            asset_threads);
 

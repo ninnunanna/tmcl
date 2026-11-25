@@ -53,7 +53,8 @@ static size_t puts_str(char *dst, size_t cap, size_t n, const char *s) {
  * 消息里的 BOLD_MARK 在允许颜色时转成加粗，否则直接丢弃。
  * 整行拼好后加锁一次 fwrite，避免多线程撕裂。
  */
-static void emit_line(const char *arrow, const char *color, const char *fmt, va_list ap) {
+static void emit_line(const char *arrow, const char *color, const char *fmt,
+                      va_list ap, int lead_blank) {
   char msg[LOG_LINE_MAX];
   char line[LOG_LINE_MAX];
   int color_on = color_enabled();
@@ -92,6 +93,7 @@ static void emit_line(const char *arrow, const char *color, const char *fmt, va_
   line[n++] = '\n';
 
   pthread_mutex_lock(&g_log_lock);
+  if (lead_blank) fputc('\n', stdout); /* 大任务之间留一个空行 */
   fwrite(line, 1, n, stdout);
   fflush(stdout);
   pthread_mutex_unlock(&g_log_lock);
@@ -100,7 +102,14 @@ static void emit_line(const char *arrow, const char *color, const char *fmt, va_
 void log_task(LogStatus st, const char *fmt, ...) {
   va_list ap;
   va_start(ap, fmt);
-  emit_line("==>", color_for(st), fmt, ap);
+  emit_line("==>", color_for(st), fmt, ap, 0);
+  va_end(ap);
+}
+
+void log_task_open(LogStatus st, const char *fmt, ...) {
+  va_list ap;
+  va_start(ap, fmt);
+  emit_line("==>", color_for(st), fmt, ap, 1);
   va_end(ap);
 }
 
@@ -109,7 +118,7 @@ void log_step(LogStatus st, const char *fmt, ...) {
   /* 步骤行不逐个变绿：成功仍用蓝色，由收尾的 ==> 传达结果（规范 §2.2） */
   const char *color = (st == LOG_OK) ? color_for(LOG_INFO) : color_for(st);
   va_start(ap, fmt);
-  emit_line(" =>", color, fmt, ap);
+  emit_line(" =>", color, fmt, ap, 0);
   va_end(ap);
 }
 
@@ -117,7 +126,7 @@ void log_phase(LogStatus st, const char *fmt, ...) {
   va_list ap;
   const char *color = (st == LOG_OK) ? color_for(LOG_INFO) : color_for(st);
   va_start(ap, fmt);
-  emit_line("  ->", color, fmt, ap);
+  emit_line("  ->", color, fmt, ap, 0);
   va_end(ap);
 }
 
@@ -125,14 +134,14 @@ void log_sub(LogStatus st, const char *fmt, ...) {
   va_list ap;
   const char *color = (st == LOG_OK) ? color_for(LOG_INFO) : color_for(st);
   va_start(ap, fmt);
-  emit_line(" ->", color, fmt, ap);
+  emit_line(" ->", color, fmt, ap, 0);
   va_end(ap);
 }
 
 void log_note(const char *fmt, ...) {
   va_list ap;
   va_start(ap, fmt);
-  emit_line("   ", NULL, fmt, ap); /* 3 空格箭头位 + 1 空格分隔 = 4 空格 */
+  emit_line("   ", NULL, fmt, ap, 0); /* 3 空格箭头位 + 1 空格分隔 = 4 空格 */
   va_end(ap);
 }
 

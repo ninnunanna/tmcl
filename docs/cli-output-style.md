@@ -31,6 +31,11 @@
 - 层级表达**嵌套关系**，不是装饰：`==>` 包住 `=>`，`=>` 包住 `->`。
 - 短的串行动作用 `=>`，不要为了显得整齐而滥用 `==>`。
 
+### 大任务前留空行
+
+每个大任务**开头**的 `==>` 之前先输出一个空行，把相邻任务在视觉上分开
+（实现：`log_task_open()`）。**收尾行不加空行**，紧跟前一条输出。
+
 ### `==>` 的三态闭合
 
 `==>` **必须成对**，每个出口都要打一条，按实际结果三选一：
@@ -89,6 +94,7 @@ printf("\033[1;31m => \033[0mERROR: %d file(s) failed to download\n");
 挂在 `==>`/`=>` 下面解释参数，本身不是动作。
 
 ```
+
 ==> Installing 1.20.1-forge (1.20.1 / forge)
     Threads: 16 (libs) / 96 (assets)
 ```
@@ -230,7 +236,8 @@ printf("\033[1;31m => \033[0mERROR: %d file(s) failed to download\n");
 | | `\n--- Total ---\n` + `Checked: ...` | `==> Check & Complete finished` + 附加信息行 |
 | | 库/资源包检查（原无父级步骤行） | ` => Checking libraries` / ` => Checking assets`，各自带 `  -> Libraries: ...` / `  -> Assets: ...` 汇总 |
 | `install_vanilla.c` | 同 `forge_*` 的步骤文案 | 同上 |
-| `mod_version_page.c` | `\nSuccess!` / `\nFIELD ! you may check your network.` | 绿 `==> Download complete: <b>%s</b>` / 红 `==> ERROR: download failed: <b>%s</b>` |
+| `mod_version_page.c` | 下载前无提示 | `==> Downloading <b>%s</b>`（大任务开头） |
+| | `\nSuccess!` / `\nFIELD ! you may check your network.` | 绿 `==> Download complete: <b>%s</b>` / 红 `==> ERROR: download failed: <b>%s</b>` |
 
 表里没列到的 `printf` 视为调试输出，可以保持原样；但**任何一行都不许由多次
 `printf` 拼成**（§6），遇到就合并成一次输出。全项目 131 处里，`forge_common.c`
@@ -244,6 +251,7 @@ printf("\033[1;31m => \033[0mERROR: %d file(s) failed to download\n");
 typedef enum { LOG_INFO, LOG_OK, LOG_WARN, LOG_ERR } LogStatus;
 
 void log_task(LogStatus st, const char *fmt, ...);   // ==>
+void log_task_open(LogStatus st, const char *fmt, ...); // 空行 + ==>
 void log_step(LogStatus st, const char *fmt, ...);   //  =>
 void log_phase(LogStatus st, const char *fmt, ...);  //   ->
 void log_sub(LogStatus st, const char *fmt, ...);    //  ->（不缩进）
@@ -262,6 +270,8 @@ log_task(LOG_INFO, "Installing " B("%s") " (%s)", name, ver);
 
 实现要点：
 
+- 大任务开头用 `log_task_open()`（空行 + `==>`），收尾仍用 `log_task()`；
+  空行与任务行在同一把锁内输出，不会和其他线程的输出交错。
 - 每行在栈上 `vsnprintf` 组完整行（上限 `LOG_LINE_MAX` 1024，截断时补
   `\033[0m`），再加锁一次 `fwrite` + `fflush`，96 线程并发也不会撕裂。
 - 开关每次调用现算：`NO_COLOR` 非空 / `TERM` 为空或 `dumb` / `stdout` 不是

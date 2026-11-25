@@ -23,6 +23,8 @@ typedef enum {
 
 /* ==> ：大任务开始/结束，必须成对 */
 void log_task(LogStatus st, const char *fmt, ...);
+/* 同 log_task，但先输出一个空行；用于大任务开头，收尾仍用 log_task */
+void log_task_open(LogStatus st, const char *fmt, ...);
 /*  => ：大任务中的一个步骤 */
 void log_step(LogStatus st, const char *fmt, ...);
 /*   -> ：步骤内部的一个阶段（默认缩进，用于细节描述） */

@@ -192,7 +192,7 @@ Microsoft：device code（`nodelay` 轮询，这是全项目唯一的非阻塞�
 - 内存：每个 `malloc` 都要有 `free`，各模块提供 `*_cleanup`；临时参数用 `tofree` 池集中释放。
 - 头文件：`#ifndef`/`#define`/`#endif` 保护，宏名对应文件名（如 `CONFIG_H`）。
 - 没有格式化或 lint 配置，跟随所在文件既有风格。
-- **CLI 输出统一走 `src/common/log.h`**：`log_task`（`==>` 大任务）/ `log_step`（` =>` 步骤）/ `log_phase`（`  ->` 阶段）/ `log_note`（附加信息）/ `log_item`（逐文件结果），加粗用 `B("%s")`。不要新增裸 `printf`，只有 `Press Enter to return` 这类交互提示例外。每个 `==>` 必须在所有失败/取消出口闭合。规范见 `docs/cli-output-style.md`。
+- **CLI 输出统一走 `src/common/log.h`**：`log_task_open`（空行 + `==>` 大任务开头）/ `log_task`（`==>` 收尾）/ `log_step`（` =>` 步骤）/ `log_phase`（`  ->` 阶段）/ `log_note`（附加信息）/ `log_item`（逐文件结果），加粗用 `B("%s")`。不要新增裸 `printf`，只有 `Press Enter to return` 这类交互提示例外。每个 `==>` 必须在所有失败/取消出口闭合。规范见 `docs/cli-output-style.md`。
 
 ### 常见模式
 

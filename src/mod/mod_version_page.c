@@ -209,6 +209,7 @@ void aaction_install(ModVersionState *state) {
   opts.max_time_sec = 60;
   opts.progress_bar = 1;
   endwin();
+  log_task_open(LOG_INFO, "Downloading " B("%s"), mv->filename);
   // 执行下载
   if (http_download_file(mv->download_url, dest, &opts) != HTTP_OK)
     log_task(LOG_ERR, "ERROR: download failed: " B("%s"), mv->filename);

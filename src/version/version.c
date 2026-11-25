@@ -538,8 +538,8 @@ void begin_version(VersionState *state, ConfigState *ConfigState) {
   const char *vname = state->versions[idx].name;
   const char *inh = state->versions[idx].inheritsFrom;
 
-  log_task(LOG_INFO, "Launching " B("%s") " (%s)", vname,
-           state->versions[idx].modloader);
+  log_task_open(LOG_INFO, "Launching " B("%s") " (%s)", vname,
+                state->versions[idx].modloader);
 
   // 构建 classpath（含继承链）
   char classpath[16384];
@@ -1044,8 +1044,8 @@ void delete_version(VersionState *state, int index, ConfigState *ConfigState) {
 static void check_complete(VersionState *state, int index,
                            ConfigState *ConfigState) {
   endwin();
-  log_task(LOG_INFO, "Check & Complete: " B("%s"),
-           state->versions[index].name);
+  log_task_open(LOG_INFO, "Check & Complete: " B("%s"),
+                state->versions[index].name);
 
   char *mcdir = ConfigState->items[2].value;
   char json_path[512];

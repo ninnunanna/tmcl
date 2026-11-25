@@ -29,6 +29,10 @@
 - ✅ `Check & Complete` 的库/资源包检查补上 `=> Checking libraries` /
   `=> Checking assets` 步骤行与各自的汇总 `  ->` 行，逐项结果不再直接挂在
   任务头下
+- ✅ 每个大任务前留一个空行：新增 `log_task_open`（空行 + `==>` 任务头），
+  安装、启动、Check & Complete、模组下载统一改用它，收尾仍用 `log_task`
+- ✅ 模组下载前打印 `==> Downloading <文件名>`，结果行仍是
+  `Download complete: <文件名>` / `ERROR: download failed: <文件名>`
 - ✅ `AGENTS.md` 补 log 模块的位置与使用约定，`devlog/TODO.md` 勾选清单
 
 ### 验证
@@ -41,6 +45,8 @@
   （全部已缓存 / 缺 1 个，桩掉 `http_download_file` 不联网）
 - ✅ `.superpowers/sdd/2026-11-25-cli-output/test_check_complete.c` 4 组断言全过
   （步骤行存在且顺序正确，全离线）
+- ✅ `.superpowers/sdd/2026-11-25-cli-output/test_blank.c` 全过
+  （`log_task_open` 输出前置空行，`log_task` 不输出）
 - ⏳ 真终端走一遍启动 / 安装 / 模组下载，确认颜色与层级（待用户复验）
 
 

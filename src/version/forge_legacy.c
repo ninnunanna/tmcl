@@ -39,8 +39,8 @@ void do_legacy_forge_install(ConfigState *cstate, const char *mc_version,
   // 收尾行据此三态打印：0 = 成功，1 = 用户取消，2 = 失败
   int rc = 0;
 
-  log_task(LOG_INFO, "Installing " B("%s") " (%s / forge legacy)", custom_name,
-           mc_version);
+  log_task_open(LOG_INFO, "Installing " B("%s") " (%s / forge legacy)",
+                custom_name, mc_version);
   log_note("Threads: " B("%d") " (libs) / " B("%d") " (assets)", num_threads,
            asset_threads);
 
