@@ -66,6 +66,18 @@ sudo make install           # 安装到 /usr/local/bin/tmcl
 sudo make uninstall         # 卸载
 ```
 
+### 打包安装（Arch Linux）
+
+仓库里自带 AUR 用的 `PKGBUILD`，可以直接构建成 pacman 包：
+
+```bash
+git clone https://codeberg.org/ninnu/tmcl.git
+cd tmcl/packaging/aur/tmcl-git
+makepkg -si                 # 构建并安装到 /usr/bin/tmcl
+```
+
+包名 `tmcl-git`，上架 AUR 后可直接 `yay -S tmcl-git`（AUR 目前暂停新账号注册，恢复后会补上）。
+
 ## 操作说明
 
 - 中括号标注的字母为快捷键（如 `[C]onfig` 表示按大写 `C` 进入设置页），区分大小写

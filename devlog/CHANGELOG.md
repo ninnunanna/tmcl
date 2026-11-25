@@ -7,6 +7,7 @@
   `/usr/local/bin`）；编译与链接尊重环境里的 `CFLAGS` / `LDFLAGS`，默认开启
   FULL RELRO（`-Wl,-z,relro,-z,now`）
 - ✅ 新增 `packaging/aur/tmcl-git/`（`PKGBUILD` + `.SRCINFO`），从上游 git 构建
+- ✅ README 补充 Arch Linux 的 `makepkg` 安装方式（AUR 暂停注册，`tmcl-git` 暂未上架）
 - ⚠️ 默认 `-O2` 带出 19 条 `-Wstringop-truncation`（固定长度字段的 strncpy 截断），
   暂用 `-Wno-stringop-truncation` 压掉，清理计划记入 TODO
 

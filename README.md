@@ -68,6 +68,19 @@ sudo make install           # installs to /usr/local/bin/tmcl
 sudo make uninstall         # uninstall
 ```
 
+### Package install (Arch Linux)
+
+The repository ships a `PKGBUILD` for the AUR:
+
+```bash
+git clone https://codeberg.org/ninnu/tmcl.git
+cd tmcl/packaging/aur/tmcl-git
+makepkg -si                 # builds and installs to /usr/bin/tmcl
+```
+
+The package is named `tmcl-git`; once it is published you can install it with `yay -S tmcl-git`.
+AUR account registration is currently paused, so the AUR submission is pending.
+
 ## Usage
 
 - Keys shown in brackets are shortcuts (e.g. `[C]onfig` means press `C` to open the settings page); they are case-sensitive
