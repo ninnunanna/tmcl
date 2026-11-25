@@ -365,6 +365,7 @@ void download_assets(const char *mcdir, const char *ai_path, int threads,
   }
 
   if (ac > 0) {
+    log_step(LOG_INFO, "Downloading assets");
     log_phase(LOG_INFO, B("%d") " need to download, " B("%d") " already cached",
               ac, already);
     dl_parallel(atasks, ac, threads);
@@ -404,7 +405,7 @@ void download_assets(const char *mcdir, const char *ai_path, int threads,
     }
     free(asset_fail);
   } else {
-    log_phase(LOG_INFO, "all " B("%d") " assets already cached", already);
+    log_step(LOG_INFO, "Assets already cached: " B("%d") " files", already);
   }
 
   free(atasks);

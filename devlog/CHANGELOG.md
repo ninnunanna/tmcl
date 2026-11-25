@@ -21,6 +21,9 @@
   `Press Enter` 之类的交互提示）
 - ✅ 补齐层级闭合：`begin_version` 的 fork/waitpid 失败、`do_install` 的
   「未选 Fabric loader」等出口都会打收尾 `==>`
+- ✅ assets 下载补回缺失的 `=> Downloading assets` 步骤行，避免
+  `  -> 5149 need to download, 0 already cached` 悬空；无待下载项时改打
+  `=> Assets already cached: N files`
 - ✅ `AGENTS.md` 补 log 模块的位置与使用约定，`devlog/TODO.md` 勾选清单
 
 ### 验证
@@ -29,6 +32,8 @@
   只命中 `log.c`
 - ✅ `.superpowers/sdd/2026-11-25-cli-output/test_log.c` 6 组断言全过
   （pipe/pty 逐字节比对、`NO_COLOR`、`TERM=dumb`、5000 字符截断、4 线程×200 行）
+- ✅ `.superpowers/sdd/2026-11-25-cli-output/test_assets.c` 2 组断言全过
+  （全部已缓存 / 缺 1 个，桩掉 `http_download_file` 不联网）
 - ⏳ 真终端走一遍启动 / 安装 / 模组下载，确认颜色与层级（待用户复验）
 
 

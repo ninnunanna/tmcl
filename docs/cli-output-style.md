@@ -217,6 +217,8 @@ printf("\033[1;31m => \033[0mERROR: %d file(s) failed to download\n");
 | `install_fetch.c` | `  OK  %s` / `  FAIL %s` | `  (n/total) %s` + 失败行尾红 `FAIL` |
 | | `  SKIP %s` | `  (n/total) %s`（跳过不标记） |
 | | `  FORK/WAIT/CORRUPT ...` | 红 `ERROR:` 行 |
+| | `\n  Downloading assets...`（原缺失） | ` => Downloading assets`，其下 `  -> N need to download, M already cached` |
+| | 全部已缓存分支 | ` => Assets already cached: <b>N</b> files` |
 | `version.c` | `=== Launching %s (%s) ===` | `==> Launching <b>%s</b> (%s)` |
 | | `  Main class:` / `  Java:` / `  Asset index:` / `  Natives dir:` | 附加信息行（4 空格） |
 | | `  Classpath length: %zu` | **删除**（调试噪音，需要时临时加回） |
