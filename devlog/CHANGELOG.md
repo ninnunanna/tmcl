@@ -1,5 +1,21 @@
 # TMCL 开发日志
 
+## 2026-11-25 — 打包支持：Makefile DESTDIR/PREFIX 与 AUR 包
+
+### 变更
+- ✅ `Makefile`：`install` / `uninstall` 支持 `DESTDIR` 与 `PREFIX`（手动安装仍装到
+  `/usr/local/bin`）；编译与链接尊重环境里的 `CFLAGS` / `LDFLAGS`，默认开启
+  FULL RELRO（`-Wl,-z,relro,-z,now`）
+- ✅ 新增 `packaging/aur/tmcl-git/`（`PKGBUILD` + `.SRCINFO`），从上游 git 构建
+- ⚠️ 默认 `-O2` 带出 19 条 `-Wstringop-truncation`（固定长度字段的 strncpy 截断），
+  暂用 `-Wno-stringop-truncation` 压掉，清理计划记入 TODO
+
+### 验证
+- `make clean && make` 0 warning 0 error；`readelf -d` 含 `BIND_NOW`
+- `make DESTDIR=/tmp/pkg PREFIX=/usr install` 产物落在 `/tmp/pkg/usr/bin/tmcl`
+- `makepkg -f` 构建成功，`namcap` 无 ELF 加固告警
+
+
 ## 2026-11-25 — 下载源按配置选择，配置项改名为 download_source
 
 分支 `feat/bmclapi-mirror`。

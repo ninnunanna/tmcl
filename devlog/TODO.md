@@ -206,6 +206,18 @@ NeoForge 是 Forge 的后继者（社区分裂产物），启动机制与 Forge 
 
 ---
 
+## 打包与发布（2026-11-25，已实施）
+
+让 `make install` 能被发行版打包工具接管，并准备 AUR 包。
+
+- [x] `Makefile`：`install` / `uninstall` 支持 `DESTDIR` 与 `PREFIX`（默认仍 `/usr/local/bin`）
+- [x] `Makefile`：链接加 `$(LDFLAGS)`，默认 `-Wl,-z,relro,-z,now`（FULL RELRO）；`CFLAGS ?= -O2`
+- [x] 新增 `packaging/aur/tmcl-git/`（`PKGBUILD` + `.SRCINFO`），`package()` 走 `make DESTDIR="$pkgdir" PREFIX=/usr install`
+- [x] 验证：`make clean && make` 0 warning；`make DESTDIR=/tmp/pkg PREFIX=/usr install` 落点正确；`makepkg -f` 构建成功、`namcap` 无 ELF 加固告警
+- [ ] 发布 `tmcl-git` 到 AUR（AUR 账号加入本机 SSH 公钥后 push）
+
+---
+
 ## 待排期（无优先级，按需取用）
 
 - [ ] 中文本地化：目前 UI 全英文，需引入字符串表与语言配置
@@ -215,3 +227,4 @@ NeoForge 是 Forge 的后继者（社区分裂产物），启动机制与 Forge 
 - [x] BMCLAPI 下载源接线：`download_source=BMCLAPI` 时优先镜像、失败回退官方（2026-11-25，见 `docs/bmclapi-mirror.md`）
 - [ ] quilt 加载器：安装器与 `init_versions` 不认 quilt，目前只作为模组筛选条件存在
 - [ ] 版本级 `memory` 输入校验：现在走 `atoi()`，填 `abc` 会得到 `-Xmx0m`（全局有 `strtol` 校验）
+- [ ] 固定长度字段的 `strncpy` 统一改成 `snprintf`，去掉 `Makefile` 里的 `-Wno-stringop-truncation`

@@ -1,0 +1,32 @@
+# Maintainer: ninnu <ninnunanna@163.com>
+# 供 AUR 使用；提交时整个目录同步到 AUR 的 tmcl-git.git
+pkgname=tmcl-git
+pkgver=0.1.0.alpha.2.r1.ge6f4515
+pkgrel=1
+pkgdesc='Lightweight TUI launcher for Minecraft: Java Edition'
+arch=('x86_64' 'aarch64')
+url='https://codeberg.org/ninnu/tmcl'
+license=('GPL-3.0-or-later')
+depends=('ncurses' 'cjson' 'curl')
+makedepends=('git' 'gcc' 'make')
+optdepends=('unzip: extract Forge/NeoForge installers'
+            'jre-openjdk: run the game (any suitable Java runtime)')
+provides=('tmcl')
+conflicts=('tmcl')
+source=("$pkgname::git+$url.git")
+sha256sums=('SKIP')
+
+pkgver() {
+  cd "$pkgname"
+  git describe --long --tags --abbrev=7 | sed 's/^v//; s/\([^-]*-g\)/r\1/; s/-/./g'
+}
+
+build() {
+  cd "$pkgname"
+  make
+}
+
+package() {
+  cd "$pkgname"
+  make DESTDIR="$pkgdir" PREFIX=/usr install
+}

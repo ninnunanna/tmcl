@@ -1,0 +1,22 @@
+pkgbase = tmcl-git
+	pkgdesc = Lightweight TUI launcher for Minecraft: Java Edition
+	pkgver = 0.1.0.alpha.2.r1.ge6f4515
+	pkgrel = 1
+	url = https://codeberg.org/ninnu/tmcl
+	arch = x86_64
+	arch = aarch64
+	license = GPL-3.0-or-later
+	makedepends = git
+	makedepends = gcc
+	makedepends = make
+	depends = ncurses
+	depends = cjson
+	depends = curl
+	optdepends = unzip: extract Forge/NeoForge installers
+	optdepends = jre-openjdk: run the game (any suitable Java runtime)
+	provides = tmcl
+	conflicts = tmcl
+	source = tmcl-git::git+https://codeberg.org/ninnu/tmcl.git
+	sha256sums = SKIP
+
+pkgname = tmcl-git
