@@ -24,6 +24,8 @@
 - ✅ assets 下载补回缺失的 `=> Downloading assets` 步骤行，避免
   `  -> 5149 need to download, 0 already cached` 悬空；无待下载项时改打
   `=> Assets already cached: N files`
+- ✅ 重试行改为黄 `  -> warning: retrying N failed file(s)`（原来是蓝
+  `Retrying`，重试属于警告而非普通阶段）
 - ✅ `Check & Complete` 的库/资源包检查补上 `=> Checking libraries` /
   `=> Checking assets` 步骤行与各自的汇总 `  ->` 行，逐项结果不再直接挂在
   任务头下

@@ -15,8 +15,8 @@
 |------|----|------|------|------|
 | `==> ` | 4 | **大任务**的开始与结束，成对出现 | 蓝（开始）/ 绿·红·黄（结束，见下） | `==> Installing 1.20.1-forge (1.20.1 / forge)` |
 | ` => ` | 4 | 大任务中的**一个步骤**，通常串行 | 蓝 | ` => Downloading 105 libraries` |
-| ` -> ` | 4 | 步骤内部的**一个阶段**或细节 | 蓝 | ` -> Retrying 3 failed file(s)` |
-| `  -> ` | 5 | 同上，但再缩进一格（**默认**） | 蓝 | `  -> 2114 need to download, 1039 already cached` |
+| ` -> ` | 4 | 步骤内部的**一个阶段**或细节 | 蓝（警告类如重试、取消用黄） | ` -> warning: cancelled` |
+| `  -> ` | 5 | 同上，但再缩进一格（**默认**） | 蓝（警告类用黄） | `  -> warning: retrying 3 failed file(s)` |
 
 ### 缩进规则
 
@@ -109,7 +109,7 @@ printf("\033[1;31m => \033[0mERROR: %d file(s) failed to download\n");
 
 - `(n/total)` 是「**已完成条数** / 计划总数」，按**完成顺序**递增，
   多线程下**不保证**与计划顺序一致，数字连续但对应的文件可能是跳着的。
-- 重试批次**重新从 1 计数**（先打 ` -> Retrying N failed file(s)` 再打 `(1/N)`）。
+- 重试批次**重新从 1 计数**（先打黄色 `  -> warning: retrying N failed file(s)` 再打 `(1/N)`）。
 - **总数未知时省略计数器**，只打两空格缩进 + label（如 `check_complete`
   边扫边下，assets 总数要遍历完才知道）。实现上约定 `total <= 0` 即不打印计数器。
 
@@ -144,7 +144,7 @@ printf("\033[1;31m => \033[0mERROR: %d file(s) failed to download\n");
 ```
  => Downloading 105 libraries
   -> 2114 need to download, 0 already cached
-  -> Retrying 3 failed file(s)
+  -> warning: retrying 3 failed file(s)
   (3/3) com.example:broken:1.0  FAIL
  => ERROR: 3 file(s) failed to download
 ==> ERROR: Installation failed: 1.20.1-forge
@@ -203,7 +203,7 @@ printf("\033[1;31m => \033[0mERROR: %d file(s) failed to download\n");
 | | `  Downloading vanilla JSON...` | ` => Downloading vanilla JSON` |
 | | `  Libraries: %d vanilla + %d forge = %d total` | ` => <b>%d</b> vanilla + <b>%d</b> forge = <b>%d</b> libraries` |
 | | `  Downloading %d files...` | ` => Downloading <b>%d</b> libraries` |
-| | `  Retrying %d failed file(s)...` | ` -> Retrying <b>%d</b> failed file(s)` |
+| | `  Retrying %d failed file(s)...` | `  -> ` 黄 `warning: retrying <b>%d</b> failed file(s)` |
 | | `\n=== %d file(s) failed to download ===\n` | ` => ` 红 `ERROR: %d file(s) failed to download` |
 | | `  Running %d processor(s)...` | ` => Start to run <b>%d</b> processors` |
 | | `  [%d/%d] %s` | `  -> [%d/%d] %s` |
