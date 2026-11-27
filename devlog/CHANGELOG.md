@@ -1,5 +1,29 @@
 # TMCL 开发日志
 
+## 2026-11-28 — fix: 模组版本类型字母按 R/B/A 分别着绿/黄/红
+
+### 问题
+模组版本选择页里 release/beta/alpha 的字母标记 `R`/`B`/`A` 全是绿色。
+
+### 根因
+`src/mod/mod_version_page.c:156` 把字母颜色硬编码成
+`modloader_color("fabric", selected)`，而 fabric 恒为绿色（3/8 号对），
+`release_type` 只用于选字母（`type_char = "RBA"`）没参与配色。
+
+### 变更
+- ✅ `src/version/version.c` / `version.h`：新增 `release_type_color(release_type,
+  selected)`，release=绿(3/8)、beta=黄(2/7)、alpha=红(1/6)，与 `modloader_color`
+  的选中态偏移规则一致
+- ✅ `src/mod/mod_version_page.c`：字母改用 `release_type_color`，不再借用 fabric 配色
+- ✅ `AGENTS.md` 外观规范补一行版本类型字母配色
+
+### 验证
+- `make clean && make` 0 warning 0 error
+- 一次性单测（链接真实 `version.o`）：7 个用例覆盖 0/1/2 与未知值、选中/未选中，
+  全部通过
+- pty 渲染真实 `rander_mod_version`：捕获到 `R`→`\e[32m`（绿）、`B`（选中行）→
+  `\e[43m`（黄）、`A`→`\e[31m`（红）
+
 ## 2026-11-28 — docs 拆分 specs/features，AGENTS 瘦身
 
 ### 变更

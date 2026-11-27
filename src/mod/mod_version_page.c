@@ -1,4 +1,5 @@
 #include "mod_version_page.h"
+#include "../version/version.h"
 #include "common/http.h"
 #include "common/json.h"
 #include "common/log.h"
@@ -150,12 +151,13 @@ void rander_mod_version(ModVersionState *state, NewModState *NewModState) {
       // 第一行: 类型+版本号+下载量
       attron(A_BOLD);
       mvprintw(2 + 2 * i, 0, " %2d ", idx);
-      // release_type 着色
+      // release_type 着色：A 红 / B 黄 / R 绿
       if (mv->release_type >= 0 && mv->release_type <= 2) {
         const char *type_char = "RBA";
-        attron(COLOR_PAIR(modloader_color("fabric", selected)));
+        int tc = release_type_color(mv->release_type, selected);
+        attron(COLOR_PAIR(tc));
         printw("%c", type_char[mv->release_type]);
-        attroff(COLOR_PAIR(modloader_color("fabric", selected)));
+        attroff(COLOR_PAIR(tc));
       } else {
         printw("U");
       }

@@ -43,6 +43,26 @@ int modloader_color(const char *modloader, int selected) {
   return selected ? base + 5 : base;
 }
 
+// 返回模组版本类型字母（R/B/A）对应的颜色对编号
+// release_type: 0=release 1=beta 2=alpha
+// 未选中: release=3(绿) beta=2(黄) alpha=1(红)
+// 选中 (配合 A_REVERSE): release=8 beta=7 alpha=6
+int release_type_color(int release_type, int selected) {
+  int base;
+  switch (release_type) {
+  case 2:
+    base = 1; // alpha 红
+    break;
+  case 1:
+    base = 2; // beta 黄
+    break;
+  default:
+    base = 3; // release 绿，未知值按 release 处理
+    break;
+  }
+  return selected ? base + 5 : base;
+}
+
 // 初始化版本数据
 void init_versions(VersionState *state, ConfigState *ConfigState) {
   state->version_count = 0;
