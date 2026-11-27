@@ -1,7 +1,7 @@
 # Maintainer: ninnu <ninnunanna@163.com>
 # 供 AUR 使用；提交时整个目录同步到 AUR 的 tmcl-git.git
 pkgname=tmcl-git
-pkgver=0.1.0.alpha.2.r1.ge6f4515
+pkgver=0.1.0.alpha.2.r3.g9a700b2
 pkgrel=1
 pkgdesc='Lightweight TUI launcher for Minecraft: Java Edition'
 arch=('x86_64' 'aarch64')
