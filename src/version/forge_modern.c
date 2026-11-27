@@ -23,7 +23,7 @@ char g_mc_version[64];
 // ======================== Forge/NeoForge 安装主函数 ========================
 //
 // 这里的 URL 全部写官方 Maven；download_source=BMCLAPI 时由
-// src/common/http.c 优先改写为镜像地址，见 docs/bmclapi-mirror.md。
+// src/common/http.c 优先改写为镜像地址，见 src/common/mirror.c 顶部注释。
 
 // 同一个目标文件可能被多个来源重复登记（比如 install_profile 的 libraries
 // 与 versionInfo 的 libraries 几乎完全重叠）。按 dest 去重，保留先登记的。

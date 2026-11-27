@@ -2,7 +2,7 @@
 #define LOG_H
 
 /*
- * CLI 日志输出（规范见 docs/cli-output-style.md）
+ * CLI 日志输出（规范见 docs/specs/cli-output-style.md）
  *
  * 三级结构：>>> 大任务开头 / ==> 步骤与大任务收尾 /  -> 阶段。
  * 前缀统一 4 列（3 列箭头 + 1 个空格），消息从第 5 列开始。

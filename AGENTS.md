@@ -17,15 +17,9 @@ C + ncursesw 写的 TUI Minecraft Java 版启动器，GPLv3。
 
 ## 依赖
 
-构建：`gcc`、ncursesw、cjson、pthread。Makefile 只链接 `-lncursesw -lcjson -lpthread`，**不链接 libcurl**。
+构建需要 `gcc`、ncursesw、cjson、pthread；Makefile 只链 `-lncursesw -lcjson -lpthread`，**不链接 libcurl**。运行时外部命令：`curl`（全部 HTTP）、`unzip`（解 Forge 包）、`java`（跑 Forge/NeoForge processors）。安装步骤、外部命令与 HTTP/JSON 层细节见 `docs/specs/dependencies.md`。
 
-运行时外部命令（由 `popen`/`system`/`fork+exec` 调用）：`curl`（全部 HTTP 请求）、`unzip`（解 Forge 安装包）、`java`（跑 Forge/NeoForge processors）。
-
-```bash
-sudo apt install gcc libncurses-dev libcjson-dev curl unzip
-```
-
-→ 加网络功能时**不要**引入 libcurl，统一走 `src/common/http.h`：`http_get_memory()` / `http_post_memory()` 读响应体，`http_download_file()` 落盘；JSON 文件读写用 `src/common/json.h` 的 `json_read_file()` / `json_write_file()`。`download_source=BMCLAPI` 时 HTTP 层优先请求镜像、失败再回退官方（`src/common/mirror.c`，映射表见 `docs/bmclapi-mirror.md`），调用点无需关心。
+→ 加网络功能时**不要**引入 libcurl，统一走 `src/common/http.h`（`http_get_memory` / `http_post_memory` / `http_download_file`），JSON 文件走 `src/common/json.h`；`download_source=BMCLAPI` 的镜像优先/失败回退由 HTTP 层透明处理（`src/common/mirror.c`），调用点无需关心。
 
 ## 目录结构
 
@@ -110,7 +104,7 @@ build/                  # .o 产物，目录结构与 src/ 对应
 | 1 | `memory` | `auto`（显示 `auto(N)`） | 读 /proc/meminfo 取 70% MemAvailable，夹 512–32768 MB，失败回退 2048 | 是 |
 | 2 | `game_dir` | `$HOME/.minecraft` | 游戏目录 | 是 |
 | 3 | `jvm_args` | `""` | 全局追加 JVM 参数 | 是 |
-| 4 | `download_source` | `Official` | Official / BMCLAPI（BMCLAPI = 优先镜像，失败回退官方，见 `docs/bmclapi-mirror.md`） | 是 |
+| 4 | `download_source` | `Official` | Official / BMCLAPI（BMCLAPI = 优先镜像，失败回退官方，见 `docs/specs/dependencies.md`） | 是 |
 | 5 | `mod_source` | `CurseForge` | CurseForge / Modrinth | 是 |
 | 6 | `lib_threads` | `16` | libraries 下载线程数 | 是 |
 | 7 | `ast_threads` | `96` | assets 下载线程数 | 是 |
@@ -126,17 +120,7 @@ build/                  # .o 产物，目录结构与 src/ 对应
 
 只认三个键：`java_path`、`memory`（支持 `"auto"`）、`jvm_args`。非空才写入，空值即删除覆盖。
 
-`java_path` 是三态：空（键不存在）= 继承全局；`"auto"` = **忽略全局 `java_path`**，强制按 `javaVersion.majorVersion` 探测；其他值 = 直接作为 java 可执行文件路径。
-
-优先级：版本级路径 > 全局 `java_path`（非 auto 时）> 按 `javaVersion.majorVersion` 探测 > `/usr/bin/java`。
-
-版本配置子页三行的显示规则：覆盖为空时显示 `global: <全局值>`，`jvm_args` 为空时显示 `empty`；只有 Java 行按 Enter 打开选择器（`pick_version_java_path`，`version.c` 内，Global / auto / Detected / User added），Memory 与 JVM Args 仍是 `getnstr` 文本输入。
-
-三个子页顶部统一：第 0 行 `Version Config: <版本名>`（col 2），Java 选择器在右端另有 `tap [q] to back`（Memory / JVM Args 当前不画右端提示），第 1 行 col 3 是子页标签（`Java Path` / `Memory` / `JVM Args`），col 21 起是 `Current: ...`（Java：路径或 `global: <全局值>`；Memory：覆盖值或 `global: <全局值>`；JVM Args：参数或 `empty`）。Memory / JVM Args 的提示行在第 3 行、输入 `> ` 在第 5 行。
-
-Memory / JVM Args 的输入：直接按 Enter（空输入）= **取消**，不写盘也不改值；输入 `global`（`strcasecmp`，不区分大小写，精确匹配）= **清除版本级覆盖**，回到继承全局（与 Java 选择器的 Global 等价；`-Dglobal=1` 这类参数不会误判）；其他非空输入 = 写入覆盖。清除后键不写入 `tmcl.json`（`save_version_config` 只写非空值）。
-
-Memory 输入还会校验：`auto`（大小写不敏感，统一存成小写 `"auto"`）或 512–32768 的纯十进制整数（`strtol` + 越界检查，存成规范化数字）；其他值（如 `afdsah`、`100`、`32769`、`1 024`）不保存，在第 7 行以红色 `COLOR_PAIR(1)` 显示 `invalid value: enter MB between 512 and 32768` 并重新等待输入。
+`java_path` 三态与探测优先级、`global` 清除语义、Memory 校验（512–32768 / `auto`）、子页布局与 Java 选择器见 `docs/features/version-config.md`。
 
 ### 新增配置项时必须同步
 
@@ -176,10 +160,7 @@ SIGINT 取消靠全局 `g_cancel`，每 100 ms 轮询，kill 当前 curl/子进�
 
 ### 账户
 
-四种 `type`：`microsoft` / `offline` / `littleskin` / `third_party`（自定义 Yggdrasil）。
-Microsoft：device code（`nodelay` 轮询，这是全项目唯一的非阻塞输入）→ XBL → XSTS → Minecraft login → profile。
-离线：`OfflinePlayer:<name>` → md5 → UUID v3。Yggdrasil：`/authserver/authenticate` + 多角色选择。
-启动前统一 `account_refresh_token()`（MS 走 refresh token 链，Yggdrasil 走 validate+refresh）。
+四种 `type`：`microsoft` / `offline` / `littleskin` / `third_party`（自定义 Yggdrasil）；启动前统一 `account_refresh_token()` 刷新 token。登录链（MS device code→XBL→XSTS→profile、离线 UUID v3、Yggdrasil authenticate + 多角色）与 `accounts.json` 格式见 `docs/specs/account-system.md`。
 
 ### ncurses 生命周期
 
@@ -193,7 +174,7 @@ Microsoft：device code（`nodelay` 轮询，这是全项目唯一的非阻塞�
 - 内存：每个 `malloc` 都要有 `free`，各模块提供 `*_cleanup`；临时参数用 `tofree` 池集中释放。
 - 头文件：`#ifndef`/`#define`/`#endif` 保护，宏名对应文件名（如 `CONFIG_H`）。
 - 没有格式化或 lint 配置，跟随所在文件既有风格。
-- **CLI 输出统一走 `src/common/log.h`**：三种箭头统一 4 列、消息第 5 列——`log_task_open`（空行 + 三色 `>>>`，大任务开头，每任务仅一条）/ `log_task`（`==>` 收尾，绿 complete / 红 failed / 黄 cancelled）/ `log_step`（`==>` 步骤，蓝）/ `log_phase`（` ->` 阶段）/ `log_note`（4 空格附加信息）/ `log_item`（逐项 `(n/total)` 结果），加粗用 `B("%s")`。不要新增裸 `printf`，只有 `Press Enter to return` 这类交互提示例外。每个任务必须在所有失败/取消出口用 `==>` 收尾闭合。规范见 `docs/cli-output-style.md`。
+- **CLI 输出统一走 `src/common/log.h`**：三种箭头统一 4 列、消息第 5 列——`log_task_open`（空行 + 三色 `>>>`，大任务开头，每任务仅一条）/ `log_task`（`==>` 收尾，绿 complete / 红 failed / 黄 cancelled）/ `log_step`（`==>` 步骤，蓝）/ `log_phase`（` ->` 阶段）/ `log_note`（4 空格附加信息）/ `log_item`（逐项 `(n/total)` 结果），加粗用 `B("%s")`。不要新增裸 `printf`，只有 `Press Enter to return` 这类交互提示例外。每个任务必须在所有失败/取消出口用 `==>` 收尾闭合。规范见 `docs/specs/cli-output-style.md`。
 
 ### 常见模式
 
@@ -223,31 +204,34 @@ void xxx_page(int ch, int *middlep, XxxState *state) {
 
 ## 文档
 
-按**读者**分目录，写之前先想清楚给谁看：
+| 目录 | 放什么 | 是否入库 |
+|------|--------|----------|
+| `docs/specs/` | 全项目必须遵守的规范与总体设计 | 是 |
+| `docs/features/` | 单个功能的实现参考 | 是 |
+| `superpowers/` | 计划、设计草稿、探索记录 | 否（已 `.gitignore`） |
+| `devlog/` | `TODO.md` 待办清单、`CHANGELOG.md` 变更记录 | 是 |
 
-| 目录 | 读者 | 放什么 | 是否入库 |
-|------|------|--------|----------|
-| `docs/` | 人 | 可读的设计与规范，写完还会反复查 | 是 |
-| `superpowers/` | AI | 计划、设计草稿、探索记录 | 否（已 `.gitignore`） |
-| `devlog/` | 人 | `TODO.md` 待办清单、`CHANGELOG.md` 变更记录 | 是 |
+### `docs/specs/` 索引（规范与总体设计）
 
-### `docs/` 索引
-
-新增文档**必须在下表登记**，否则等于没写。
+新增文档**必须在对应目录的索引登记**，否则等于没写。
 
 | 文件 | 内容 |
 |------|------|
-| [account-system.md](docs/account-system.md) | 账户系统：四种登录类型、token 刷新链、离线 UUID v3、`accounts.json` 格式 |
-| [bmclapi-mirror.md](docs/bmclapi-mirror.md) | BMCLAPI 镜像：`download_source` 语义、URL 映射表、已知限制 — **已实施** |
-| [cli-output-style.md](docs/cli-output-style.md) | CLI/日志输出规范：`>>>` / `==>` / ` ->` 三级结构、配色、线程安全 — **已实施** |
-| [version-config.md](docs/version-config.md) | 版本级配置：`java_path` 三态与优先级、memory 校验、JVM Args、子页布局与 Java 选择器 |
+| [cli-output-style.md](docs/specs/cli-output-style.md) | CLI/日志输出规范：`>>>` / `==>` / ` ->` 三级结构、配色、线程安全 — **已实施** |
+| [account-system.md](docs/specs/account-system.md) | 账户系统：四种登录类型、token 刷新链、离线 UUID v3、`accounts.json` 格式 — **已实施** |
+| [dependencies.md](docs/specs/dependencies.md) | 依赖、外部命令、HTTP/JSON 层约定、BMCLAPI 镜像语义 — **已实施** |
 
-写 `docs/` 的规矩：中文、结论先行、给出可执行的清单；规范类文档开头标实施状态
-（草案 / 已定稿待实施 / 已实施）。
+### `docs/features/` 索引（功能参考）
+
+| 文件 | 内容 |
+|------|------|
+| [version-config.md](docs/features/version-config.md) | 版本级配置：`java_path` 三态与优先级、memory 校验、JVM Args、子页布局与 Java 选择器 |
+
+写 `docs/` 的规矩：中文、结论先行、给出可执行的清单；`docs/specs/` 的规范类文档开头
+标实施状态（草案 / 已定稿待实施 / 已实施），`docs/features/` 标「功能规格 / 功能参考」。
 
 ## 开发流程
 
-仔细思考，一步一步来，确保项目稳步推进。
 1. **讨论** — 用中文谈需求、方案与优先级，有分歧先对齐再动手。
 2. **写计划** — 计划落到 `devlog/TODO.md`，写成可勾选清单，注明要改的文件与验证方式。
 3. **实现** — 小步修改，每步 `make` 验证。

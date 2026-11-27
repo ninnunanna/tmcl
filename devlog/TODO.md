@@ -136,7 +136,7 @@
 
 ## V1 — Version Config 子页面 ✅
 
-详见 `docs/version-config.md`
+详见 `docs/features/version-config.md`
 
 - [x] VersionInfo 新增 java_override / memory_override / jvm_args_extra
 - [x] 读取/写入 `<version_dir>/tmcl.json`
@@ -230,6 +230,107 @@ NeoForge 是 Forge 的后继者（社区分裂产物），启动机制与 Forge 
 - [x] 新增 `packaging/aur/tmcl-git/`（`PKGBUILD` + `.SRCINFO`），`package()` 走 `make DESTDIR="$pkgdir" PREFIX=/usr install`
 - [x] 验证：`make clean && make` 0 warning；`make DESTDIR=/tmp/pkg PREFIX=/usr install` 落点正确；`makepkg -f` 构建成功、`namcap` 无 ELF 加固告警
 - [ ] 发布 `tmcl-git` 到 AUR（AUR 账号加入本机 SSH 公钥后 push）
+
+---
+
+## docs 重组与 AGENTS 瘦身（2026-11-28，已完成）
+
+设计：`superpowers/specs/2026-11-28-docs-structure-design.md`（不入库）。目标：docs 拆
+`specs/` + `features/`，删 `docs/bmclapi-mirror.md`（映射表落到 `src/common/mirror.c`
+顶部注释），AGENTS 下沉依赖、账户登录、版本级配置三处细节。纯文档与注释改动，无行为变化。
+
+验证：链接检查、旧路径 grep、`make clean && make` 0 warning；未经明确指示不 commit。
+
+审查重点（最容易漏的）：
+
+- 移动后 AGENTS/docs 的相对链接断链，尤其 `docs/specs/`、`docs/features/` 前缀。
+- `mirror.c` 注释与实际 `mirror_rewrite()` 顺序、例外一致：纯数字资源索引跳过、
+  `promotions_slim.json`、`client.jar`、`http_post_memory` 不走镜像。
+- AGENTS 下沉后仍保留「不要引入 libcurl」「三键非空才写入」等硬约束。
+- CHANGELOG 与 TODO 其余已勾选条目保持原样，只更新设计点名的 `TODO.md:139` 路径。
+
+### Task 1：新建 `docs/specs/dependencies.md`
+
+**文件**：新建 `docs/specs/dependencies.md`（素材来自 `AGENTS.md:18-28`）。
+
+- [x] 写 `docs/specs/dependencies.md`，状态行「已实施」，四节：
+  - 构建依赖：`gcc`、ncursesw、cjson、pthread；Makefile 只链
+    `-lncursesw -lcjson -lpthread`，不链 libcurl；`sudo apt install gcc libncurses-dev libcjson-dev curl unzip`。
+  - 运行时外部命令：`curl`（全部 HTTP 请求）、`unzip`（解 Forge 安装包）、`java`（跑 Forge/NeoForge processors）。
+  - HTTP 与 JSON 层：网络一律走 `src/common/http.h`（`http_get_memory` / `http_post_memory` /
+    `http_download_file`），JSON 文件走 `src/common/json.h`（`json_read_file` / `json_write_file`）；
+    未显式指定时 connect timeout 默认 15s（`http.h:18`）。
+  - BMCLAPI：`download_source=BMCLAPI` 时先镜像、失败回退官方；开关与映射在
+    `src/common/mirror.c`（`mirror_set_enabled` / `mirror_enabled` / `mirror_rewrite`），
+    调用在 `src/common/http.c`，配置同步是 `src/config/config.c` 的 `sync_mirror()`；
+    `http_post_memory` 不走镜像，账号、Modrinth/CurseForge、authlib-injector 始终直连官方；
+    映射表与例外见 `mirror.c` 顶部注释。
+- [x] 验证：`test -f docs/specs/dependencies.md`；文档内不出现 `bmclapi-mirror.md`；
+  `grep -c libcurl docs/specs/dependencies.md` ≥ 1。
+
+### Task 2：移动三篇文档并更新 AGENTS 索引
+
+**文件**：`docs/specs/cli-output-style.md`、`docs/specs/account-system.md`、
+`docs/features/version-config.md`（`git mv`）；`AGENTS.md:224-244`；`src/common/log.h:5`；
+`devlog/TODO.md:139`。
+
+- [x] `mkdir -p docs/specs docs/features && git mv docs/cli-output-style.md docs/specs/ &&
+  git mv docs/account-system.md docs/specs/ && git mv docs/version-config.md docs/features/`。
+- [x] AGENTS 的 `docs/` 索引拆成两张表：`docs/specs/`（cli-output-style、account-system、
+  dependencies）与 `docs/features/`（version-config）；保留「新增文档必须在对应表登记」；
+  目录表里 `docs/` 一行改为「全项目规范（`specs/`）与功能参考（`features/`）」。
+  specs 表沿用原文案并补 `docs/specs/` 前缀，dependencies 行写
+  「依赖、外部命令、HTTP/JSON 层约定、BMCLAPI 镜像语义 — **已实施**」；features 表只有
+  version-config 一行。
+- [x] `docs/specs/account-system.md` 开头按 specs 规矩补状态行：`> 状态：**已实施**`。
+- [x] AGENTS:196 的 CLI 规范链接、`src/common/log.h:5`、`devlog/TODO.md:139` 改到新路径。
+- [x] 验证（仓库根）：
+  `for f in $(grep -rhoE '\(docs/[^)]+\.md\)' AGENTS.md docs | tr -d '()'); do test -f "$f" || echo "MISSING $f"; done` 无输出；
+  `grep -rn 'docs/cli-output-style.md\|docs/account-system.md\|docs/version-config.md' --exclude-dir=.git --exclude-dir=superpowers --exclude-dir=.superpowers .`
+  只剩 CHANGELOG/TODO 历史条目。
+
+### Task 3：映射表落到 `mirror.c`，删除 bmclapi 文档
+
+**文件**：`src/common/mirror.c:1-5`（顶部注释）；删除 `docs/bmclapi-mirror.md`；
+`AGENTS.md:28,113`、`src/version/forge_modern.c:26`；AGENTS 索引里的 bmclapi 行。
+
+- [x] `mirror.c` 顶部加注释块：映射表（`libraries.minecraft.net`、`maven.minecraftforge.net`、
+  `maven.neoforged.net/releases`、`files.minecraftforge.net/maven` → `/maven/<path>`；
+  `resources.download.minecraft.net/<2>/<hash>` → `/assets/<2>/<hash>`；`meta.fabricmc.net` →
+  `/fabric-meta/`；piston-meta / launchermeta 的 `version_manifest` 同名路径；
+  `/v1/packages/<sha>/<ver>.json` → `/version/<ver>/json`）与例外（纯数字资源索引跳过；账号 API、
+  Modrinth/CurseForge、authlib-injector、`promotions_slim.json`、`client.jar` 不映射；
+  `http_post_memory` 不走镜像），并写明扩展方式（在 `mirror_rewrite()` 里按序加 `rewrite_*`）。
+- [x] `git rm docs/bmclapi-mirror.md`；AGENTS 删该索引行，`:28` 指针改 `src/common/mirror.c`
+  顶部注释，`:113` 改指向 `docs/specs/dependencies.md`；`forge_modern.c:26` 改指
+  `src/common/mirror.c`。
+- [x] 验证：`test ! -e docs/bmclapi-mirror.md`；`grep -rn 'docs/bmclapi-mirror.md'
+  --exclude-dir=.git --exclude-dir=superpowers --exclude-dir=.superpowers .` 只剩
+  CHANGELOG/TODO 历史；`sed -n '1,45p' src/common/mirror.c` 对照 `mirror_rewrite()` 逐条核对。
+
+### Task 4：AGENTS 下沉三处细节
+
+**文件**：`AGENTS.md`（依赖节、账户节、版本级配置节）。
+
+- [x] 依赖节压成两行：依赖/外部命令/HTTP 与 JSON/BMCLAPI 链到
+  `docs/specs/dependencies.md`；保留 **不要引入 libcurl**，网络统一走 `src/common/http.h`。
+- [x] 账户节压成三行：四种 `type` + `account_refresh_token()`；登录链与 `accounts.json`
+  格式链到 `docs/specs/account-system.md`。
+- [x] 版本级配置节压成三行：三键与非空写入；`java_path` 三态与优先级、`global` 清除语义、
+  Memory 校验、子页布局链到 `docs/features/version-config.md`。
+- [x] 验证：`wc -l AGENTS.md` 约 250；`grep -q libcurl AGENTS.md` 与
+  `grep -q '非空才写入' AGENTS.md` 均通过；三处链接目标存在。
+
+### Task 5：全量验证与记录
+
+- [x] 链接检查（Task 2 的命令）覆盖 `AGENTS.md` 与 `docs/**/*.md`，无 `MISSING`。
+- [x] `make clean && make`：0 warning 0 error（`mirror.c` / `log.h` / `forge_modern.c`
+  只改注释，确认没手滑）。
+- [x] `git status --short` + `git diff --stat` 审阅；确认没动
+  `packaging/aur/tmcl-git/src/tmcl-git/`。
+- [x] `devlog/CHANGELOG.md` 加一条：docs 拆分、bmclapi 文档删除/映射表落 `mirror.c`、
+  AGENTS 瘦身、验证结果。
+- [x] 勾完本清单，向用户汇报；等明确指示再 commit。
 
 ---
 

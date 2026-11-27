@@ -1,5 +1,26 @@
 # TMCL 开发日志
 
+## 2026-11-28 — docs 拆分 specs/features，AGENTS 瘦身
+
+### 变更
+- ✅ docs 按用途拆分：`docs/specs/`（规范与总体设计：cli-output-style、account-system、
+  新增 dependencies）与 `docs/features/`（功能参考：version-config）；三篇文档 `git mv`
+  保留历史
+- ✅ 新增 `docs/specs/dependencies.md`：构建/运行时依赖、外部命令、HTTP 与 JSON 层约定、
+  BMCLAPI 镜像语义（从 AGENTS 依赖节下沉）
+- ✅ 删除 `docs/bmclapi-mirror.md`：URL 映射表、不映射例外与扩展方式移入
+  `src/common/mirror.c` 顶部注释
+- ✅ `AGENTS.md`：docs 索引拆两张表；依赖、账户登录链、版本级配置细节下沉到 docs，
+  保留「不要引入 libcurl」「三键非空才写入」等硬约束；266 → 251 行
+- ✅ 引用更新：`src/common/log.h:5`、`src/version/forge_modern.c:26`、
+  `devlog/TODO.md:139`、AGENTS `:28` / `:113`
+
+### 验证
+- 链接检查（AGENTS + docs 内所有 `(docs/...md)`）无 MISSING
+- `grep docs/bmclapi-mirror.md` 仅剩 CHANGELOG 历史与本计划记录
+- `make clean && make` 0 warning 0 error（源码仅改注释）
+- 未动 `packaging/aur/tmcl-git/src/tmcl-git/` 快照
+
 ## 2026-11-28 — CLI 输出 v2：三色 `>>>` 开头，`==>` 承担步骤与收尾
 
 ### 变更

@@ -1,3 +1,26 @@
+// BMCLAPI 镜像映射（download_source=BMCLAPI 时由 http.c 在请求前调用 mirror_rewrite）
+//
+// 映射规则（按 mirror_rewrite() 的判定顺序，目标均以 https://bmclapi2.bangbang93.com 为前缀）：
+//   https://libraries.minecraft.net/<path>                         → /maven/<path>
+//   https://maven.minecraftforge.net/<path>                        → /maven/<path>
+//   https://maven.neoforged.net/releases/<path>                    → /maven/<path>
+//   https://files.minecraftforge.net/maven/<path>                  → /maven/<path>
+//   https://piston-meta.mojang.com/mc/game/version_manifest*.json
+//   https://launchermeta.mojang.com/mc/game/version_manifest*.json → 同名路径
+//   https://piston-meta.mojang.com/v1/packages/<sha>/<ver>.json    → /version/<ver>/json
+//   https://resources.download.minecraft.net/<2>/<hash>            → /assets/<2>/<hash>
+//   https://meta.fabricmc.net/<path>                               → /fabric-meta/<path>
+//
+// 不映射（保持直连官方）：
+//   - 账号 API（Microsoft / Yggdrasil / LittleSkin）、Modrinth / CurseForge、authlib-injector；
+//   - versions.minecraftforge.net 的 promotions_slim.json；
+//   - client.jar；
+//   - 纯数字资源索引（如 5.json，镜像没有对应端点）；
+//   - 所有 POST 请求（http_post_memory 不经过 mirror_rewrite）。
+//
+// 扩展方式：在 mirror_rewrite() 中按现有顺序追加 rewrite_* 分支，新增 host 用 starts_with()
+// 精确匹配，避免把无关 URL 导向镜像。
+//
 #include "mirror.h"
 #include <stdio.h>
 #include <string.h>
