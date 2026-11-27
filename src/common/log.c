@@ -48,7 +48,25 @@ static size_t puts_str(char *dst, size_t cap, size_t n, const char *s) {
 }
 
 /*
- * 统一出口：arrow 是行首记号（"==>" / " =>" / "  ->" / " ->"，附加信息行传 "   "），
+ * 行首箭头：==> 与  -> 用单色；>>> 固定红黄绿三色（逐字符）。
+ * color 为 NULL 或颜色关闭时只输出纯文本箭头，列宽不变。
+ */
+static size_t put_arrow(char *line, size_t cap, size_t n, const char *arrow,
+                        const char *color, int color_on) {
+  if (color == NULL || !color_on) return puts_str(line, cap, n, arrow);
+  if (strcmp(arrow, ">>>") == 0) {
+    n = puts_str(line, cap, n, "\033[1;31m>");
+    n = puts_str(line, cap, n, "\033[1;33m>");
+    n = puts_str(line, cap, n, "\033[1;32m>");
+    return puts_str(line, cap, n, "\033[0m");
+  }
+  n = puts_str(line, cap, n, color);
+  n = puts_str(line, cap, n, arrow);
+  return puts_str(line, cap, n, "\033[0m");
+}
+
+/*
+ * 统一出口：arrow 是行首记号（">>>" / "==>" / " ->"，附加信息行传 "   "），
  * color 为 NULL 表示这一行不染箭头（附加信息行）。
  * 消息里的 BOLD_MARK 在允许颜色时转成加粗，否则直接丢弃。
  * 整行拼好后加锁一次 fwrite，避免多线程撕裂。
@@ -64,13 +82,7 @@ static void emit_line(const char *arrow, const char *color, const char *fmt,
 
   vsnprintf(msg, sizeof msg, fmt, ap);
 
-  if (color != NULL && color_on) {
-    n = puts_str(line, cap, n, color);
-    n = puts_str(line, cap, n, arrow);
-    n = puts_str(line, cap, n, "\033[0m");
-  } else {
-    n = puts_str(line, cap, n, arrow);
-  }
+  n = put_arrow(line, cap, n, arrow, color, color_on);
   n = puts_str(line, cap, n, " ");
 
   int bold = 0;
@@ -106,10 +118,10 @@ void log_task(LogStatus st, const char *fmt, ...) {
   va_end(ap);
 }
 
-void log_task_open(LogStatus st, const char *fmt, ...) {
+void log_task_open(const char *fmt, ...) {
   va_list ap;
   va_start(ap, fmt);
-  emit_line("==>", color_for(st), fmt, ap, 1);
+  emit_line(">>>", color_for(LOG_INFO), fmt, ap, 1); /* 固定三色，忽略状态 */
   va_end(ap);
 }
 
@@ -118,19 +130,11 @@ void log_step(LogStatus st, const char *fmt, ...) {
   /* 步骤行不逐个变绿：成功仍用蓝色，由收尾的 ==> 传达结果（规范 §2.2） */
   const char *color = (st == LOG_OK) ? color_for(LOG_INFO) : color_for(st);
   va_start(ap, fmt);
-  emit_line(" =>", color, fmt, ap, 0);
+  emit_line("==>", color, fmt, ap, 0);
   va_end(ap);
 }
 
 void log_phase(LogStatus st, const char *fmt, ...) {
-  va_list ap;
-  const char *color = (st == LOG_OK) ? color_for(LOG_INFO) : color_for(st);
-  va_start(ap, fmt);
-  emit_line("  ->", color, fmt, ap, 0);
-  va_end(ap);
-}
-
-void log_sub(LogStatus st, const char *fmt, ...) {
   va_list ap;
   const char *color = (st == LOG_OK) ? color_for(LOG_INFO) : color_for(st);
   va_start(ap, fmt);

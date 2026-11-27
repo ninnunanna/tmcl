@@ -191,10 +191,11 @@ NeoForge 是 Forge 的后继者（社区分裂产物），启动机制与 Forge 
 
 ---
 
-## CLI 输出规范化（已实施，待真终端复验）
+## CLI 输出规范化（v1，已实施，待真终端复验）
 
-统一成 `==>` / ` =>` / ` ->` 三级结构，只染箭头 + 加粗关键信息。完整规范见
-`docs/cli-output-style.md`。改造范围：7 个文件 131 处 `printf`，现只剩 5 处交互提示。
+统一成 `==>` / ` =>` / ` ->` 三级结构，只染箭头 + 加粗关键信息（v2 已改为
+`>>>` / `==>` / ` ->`，见下节）。完整规范见 `docs/cli-output-style.md`。改造范围：
+7 个文件 131 处 `printf`，现只剩 5 处交互提示。
 
 - [x] 新增 `src/common/log.{c,h}`：`log_task` / `log_step` / `log_phase` / `log_sub` / `log_note` / `log_item`，`isatty` + `NO_COLOR` 降级，互斥锁 + 单次 `fwrite` 保证线程安全
 - [x] `Makefile` 的 `$(wildcard src/common/*.c)` 自动收录 `log.c`，无需改动
@@ -202,7 +203,21 @@ NeoForge 是 Forge 的后继者（社区分裂产物），启动机制与 Forge 
 - [x] `install_fetch.c`（11 处）：逐项行改 `(n/total) label`，去掉 `OK`，失败行尾加红 `FAIL`
 - [x] `install_vanilla.c`（16 处）、`version.c`（27 处，含启动与 check&complete）、`mod_version_page.c`（4 处）
 - [x] 验证：`make clean && make` 0 warning；`grep -rn '\033' src/` 只命中 `log.c`；`NO_COLOR` / 非 tty 下输出纯文本（`test_log.c` 6 组断言全过）
-- [ ] 真终端跑一遍安装 + 启动 + 模组下载，确认颜色与层级符合 `docs/cli-output-style.md` 第 4 节样张
+- [x] 真终端跑一遍安装 + 启动 + 模组下载，确认颜色与层级符合 `docs/cli-output-style.md` 第 4 节样张（2026-11-28 用户实测通过，v2 复验一并覆盖）
+
+---
+
+## CLI 输出 v2：三色 `>>>`，`==>` 承担步骤与收尾（2026-11-28 完成）
+
+大任务开头改用红黄绿三色 `>>>`，`==>` 同时表示步骤和收尾，` -> ` 成为阶段唯一写法。
+规范见 `docs/cli-output-style.md`（已标「已实施」）。
+
+- [x] `src/common/log.c`：新增 `put_arrow()` 输出 `>>>` 三色；`log_task_open` → `>>>`（保留前置空行）、`log_step` → `==>`、`log_phase` → `" ->"`；删除 `log_sub`
+- [x] `src/common/log.h`：删 `log_sub` 声明，`log_task_open` 去掉无意义的 `LogStatus` 形参，注释同步
+- [x] 7 处调用点去掉 `LOG_INFO` 实参（`version.c` ×2、`forge_legacy.c`、`forge_modern.c`、`install_vanilla.c` ×2、`mod_version_page.c`）
+- [x] `docs/cli-output-style.md` 标「已实施」、补实施记录、删 v1→v2 差异表；`AGENTS.md` CLI 段落同步
+- [x] 验证：`make clean && make` 0 warning；临时 harness 逐字节比对前缀列宽与颜色（pty / `NO_COLOR` / 非 tty）
+- [x] 真终端跑一遍安装 + 启动 + 模组下载，对照规范 §4 样张确认颜色与层级（2026-11-28 用户实测通过）
 
 ---
 

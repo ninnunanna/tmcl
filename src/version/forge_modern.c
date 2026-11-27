@@ -77,7 +77,7 @@ void do_forge_install(ConfigState *cstate, const char *mc_version,
   char **failed_names = NULL;
   int failed_count = 0;
 
-  log_task_open(LOG_INFO, "Installing " B("%s") " (%s / %s)",
+  log_task_open("Installing " B("%s") " (%s / %s)",
                 custom_name, mc_version, fcfg->artifact_id);
   log_note("Threads: " B("%d") " (libs) / " B("%d") " (assets)", num_threads,
            asset_threads);
