@@ -22,7 +22,7 @@ TMCL currently supports installing and launching the following game versions:
 
 TMCL can load, manage, and download mods, but does not handle mod dependencies, shaders, resource packs, modpacks, or automatic OptiFine installation.
 
-### Other Features
+#### Other Features
 
 - **Accounts**: Microsoft login (device code flow), offline accounts, LittleSkin and custom Yggdrasil servers (authlib-injector is injected automatically)
 - **Mod sources**: CurseForge or Modrinth, with keyword search, filtering by game version / mod loader, enable/disable, and delete
@@ -44,7 +44,7 @@ Runtime requirements:
 
 - **curl** — every HTTP request goes through it
 - **unzip** — extracts Forge / NeoForge installers
-- **Java** — required to run the game; the version depends on the game version, so install it yourself (it can also be set manually on the Config page)
+- **Java** — not required by TMCL itself, but needed to run the game; the version depends on the game version, so install it yourself (it can also be set manually on the Config page)
 
 Debian / Ubuntu:
 
@@ -127,8 +127,8 @@ and neither TMCL nor the developer shall bear any liability.
 
 #### Contributors
 
-Currently the sole contributor to TMCL is **ninnu**, a free software enthusiast.
-When the project started the author was still a high school student with limited programming experience and not much free time — your understanding is appreciated.
+Currently the sole contributor to TMCL is ninnu, a free software enthusiast.
+When the project started, the author was still a high school student with limited programming experience and not much free time — your understanding is appreciated.
 We welcome your participation too.
 
 <p align="center"><i>Buy us a coffee — it means a lot to us</i></p>
