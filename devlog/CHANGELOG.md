@@ -1,5 +1,36 @@
 # TMCL 开发日志
 
+## 2026-11-28 — feat: 模组依赖处理审查修订
+
+### 背景
+第一版依赖处理合入前经用户实测审查，提出五条意见：返回 TUI 一律要
+Press ENTER 暂停、大文件下载 60s 超时、列表外观与手动输入报错困惑、
+可选依赖全 beta 时误报 no compatible release、按文件名的已装判断在用户
+改名后失效。修订设计见 `superpowers/specs/2026-11-28-mod-deps-review-fixes-design.md`。
+
+### 变更
+- ✅ `src/common/log.{h,c}`：`log_note2()` 两空格缩进助手（依赖列表数字落
+  第 3 列）；`docs/specs/cli-output-style.md` §3.4 登记
+- ✅ `src/mod/mod_api.{h,c}`：`ModDetail` 加 `slug[128]`，两源 detail 一并解析
+- ✅ `src/mod/mod_deps.{h,c}`：版本解析三级回退 release → beta → alpha
+  （`version_flag`，列表后缀 `(beta)`/`(alpha)`）；已装识别改为读 jar 内部
+  mod id（`unzip -p` 依次试 fabric.mod.json / quilt.mod.json /
+  neoforge.mods.toml / mods.toml / mcmod.info）按 slug 大小写不敏感比对，
+  列表标 `(installed)`；旧版同名不同名都识别，下载成功后删旧替换 + 黄字
+  WARNING；下载超时 60 → 1200s（注释预留配置化）；手动输入报错拆分为
+  `dependency N is unavailable, try again` 与语法非法 `Invalid input` 两种
+- ✅ `src/mod/mod_version_page.c`：取消与下载失败路径 `Press [ENTER] to return.`
+  暂停后再回 TUI；无依赖路径下载超时同样 1200s
+- ✅ 顺带修复的既有 bug：CurseForge 搜索 `searchFilter` 未 URL 编码导致多词
+  搜索 curl exit 3 永远失败（`src/mod/new_mod.c`）
+
+### 验证
+- `make clean && make` 0 warning 0 error
+- pty 驱动走查全矩阵 PASS：Open Parties and Claims（26.3+fabric 全 beta）
+  回退 `0.33.0 (beta)`；改名旧版 fabric-api jar 被按 id 识别 → 黄字 WARNING
+  → 下载新 release 后删除旧文件；手动 `"1 2"` 空格分隔格式；取消与下载失败
+  路径 Press ENTER 后留在版本页；NO_COLOR 无 ANSI/哨兵残留
+
 ## 2026-11-28 — feat: 模组下载依赖处理
 
 ### 背景
@@ -22,7 +53,7 @@
   有冲突默认 C）、二次询问（有冲突仍继续/手动漏选 required，`[y/N]` 默认 N）、
   下载原因清单 + `(i/N)` 进度 + 同名 (cached) 跳过 + 失败继续 + 收尾计数
 - ✅ `src/mod/mod_version_page.c`：`aaction_install` 改返回 int 并接依赖流程；
-  无依赖保持旧路径；取消/下载失败留在版本列表页（不释放列表、无 Press ENTER）
+  无依赖保持旧路径；取消/下载失败留在版本列表页（不释放列表）
 - ✅ `src/mod/new_mod.c`：CurseForge 搜索 `searchFilter` 走
   `http_url_encode`（修复带空格查询 curl exit 3 拒发、多词搜索永远失败的既有 bug）
 

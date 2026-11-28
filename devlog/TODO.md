@@ -1,5 +1,19 @@
 # TODO — 开发待办
 
+## 模组依赖处理审查修订（2026-11-28，用户五条意见，已实施）
+
+设计：`superpowers/specs/2026-11-28-mod-deps-review-fixes-design.md`（用户批准）；
+实施计划：`superpowers/plans/2026-11-28-mod-deps-review-fixes.md`。分支 `feat/mod-dependencies`。
+
+- [x] `src/common/log.{h,c}`：`log_note2()` 两空格缩进；`docs/specs/cli-output-style.md` §3.4 登记
+- [x] `src/mod/mod_api.{h,c}`：`ModDetail` 加 `slug[128]`
+- [x] `src/mod/mod_deps.{h,c}`：release→beta→alpha 三级回退 + `version_flag` + `(beta)`/`(alpha)` 后缀
+- [x] `src/mod/mod_deps.{h,c}`：jar 内 mod id 识别（unzip -p 五种元数据）、slug 比对、`(installed)` 标记、下载成功后删旧替换 + WARNING
+- [x] `src/mod/mod_deps.c`：手动输入报错拆分 `dependency N is unavailable` / `Invalid input`
+- [x] `src/mod/mod_version_page.c`：取消/下载失败路径 Press ENTER 暂停；两处下载超时 1200s
+- [x] 验证：全矩阵走查（OPAC beta 回退、改名 fixture 替换、手动 "1 2"、Press ENTER 路径、NO_COLOR）
+- [x] `devlog/CHANGELOG.md` 记录
+
 ## 模组下载依赖处理（2026-11-28，计划已定，待实施）
 
 设计：`superpowers/specs/2026-11-28-mod-deps-design.md`（用户已批准，评审后定稿）；
