@@ -1,5 +1,23 @@
 # TMCL 开发日志
 
+## 2026-11-28 — fix: 修复模组搜索连续 0 结果后 double free 崩溃
+
+### 背景
+用户实测报告：搜索页搜 `li` 正常 → 搜 `linth`（0 结果）→ 再搜 `li`
+崩溃（`free(): double free detected in tcache 2`，SIGABRT）。
+
+### 变更
+- ✅ `src/mod/new_mod.c`：`action_search()` 释放 `search_results` 后补
+  `= NULL`。根因：`parse_mr_search()`/`parse_cf_search()` 在 0 命中时
+  提前返回且不写 `*out`，指针悬垂；同文件其余三处（版本/加载器/来源筛选）
+  本就 free+置空成对，唯此处缺失。
+
+### 验证
+- 本地假 API + ASan 确定性复现：修复前 `attempting double-free`
+  （栈：`action_search` ← `new_mod_page`）；修复后三轮 li→linth→li
+  全部完成、0 ASan 报告
+- `make clean && make` 0 warning；pty 驱动全矩阵回归 PASS
+
 ## 2026-11-28 — feat: 模组依赖处理审查修订
 
 ### 背景

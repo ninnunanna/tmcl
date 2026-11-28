@@ -507,6 +507,7 @@ void action_search(NewModState *state, cJSON **mod_search_result) {
     return;
 
   free(state->search_results);
+  state->search_results = NULL; // 0 结果时 parse 不写 *out，不置 NULL 会留悬垂指针
   state->count = mod_api_parse_search(root, src, &state->search_results);
   cJSON_Delete(root);
 
