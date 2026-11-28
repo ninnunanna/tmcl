@@ -216,9 +216,7 @@ void collect_required_closure(ModDepSet *set, const ModDependency *deps, int n,
       if (dup >= 0) {
         // 已收集过可用版本，重解析失败忽略（保留现有条目）
         log_phase(LOG_WARN, "requested version %s unavailable, keeping %s",
-                  deps[i].version_id && deps[i].version_id[0]
-                      ? deps[i].version_id
-                      : "latest",
+                  deps[i].version_id[0] ? deps[i].version_id : "latest",
                   set->entries[dup].version_number);
         continue;
       }
@@ -243,8 +241,8 @@ void collect_required_closure(ModDepSet *set, const ModDependency *deps, int n,
                         : set->entries[dup].version_number);
       if (use_new) {
         set->entries[dup] = entry;
-        // 新版自身的依赖声明与旧版不同：补收冲突与必需闭包（project 已
-        // mark_resolved，环回被挡住不会死循环）
+        // 新版自身的依赖声明与旧版不同：补收冲突与必需闭包。环回终止靠
+        // 版本相等 continue + depth 上限（dup>=0 时仅重解析一次以比对版本）
         collect_conflicts(set, entry.deps, entry.dep_count, entry.name,
                           source);
         if (depth + 1 <= MOD_MAX_DEP_DEPTH)
