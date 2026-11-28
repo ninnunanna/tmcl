@@ -222,7 +222,7 @@ int aaction_install(ModVersionState *state, NewModState *NewModState) {
                           state->modloader, src, NewModState->mod_id,
                           NewModState->mod_title, mv->filename,
                           mv->download_url, mv->deps, mv->dep_count);
-    if (rc != 0) { // 取消：不下载任何文件，留在版本列表页
+    if (rc != 0) { // 取消(-1)或下载失败(1)：不返回搜索页，留在版本列表页
       refresh();
       return -1;
     }

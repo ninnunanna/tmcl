@@ -62,6 +62,8 @@ bool resolve_version(const char *project_id, const char *pinned_version_id,
     snprintf(url, sizeof(url), "https://api.modrinth.com/v2/project/%s/version",
              project_id);
   } else { // CurseForge（参数拼接与 mod_version_page.c 一致）
+    // 注意：这里用被安装版本的 modloader（语义正确——依赖要匹配目标版本），
+    // 而版本页主模组列表用搜索筛选 loader（NewModState->loader，可被用户改）
     char gameVer_param[96] = "";
     if (mc_version[0])
       snprintf(gameVer_param, sizeof(gameVer_param), "gameVersion=%s",
@@ -91,8 +93,10 @@ bool resolve_version(const char *project_id, const char *pinned_version_id,
   ModVersion *vers = NULL;
   int n = mod_api_parse_versions(root, source, mc_version, modloader, &vers);
   cJSON_Delete(root);
-  if (n <= 0)
+  if (n <= 0) {
+    free(vers); // parse_mr_versions 即使 0 命中也可能已分配数组
     return false;
+  }
 
   // pinned 精确命中（MR 特有；CF 的 pinned_version_id 恒空）
   int idx = -1;
@@ -193,24 +197,9 @@ void collect_required_closure(ModDepSet *set, const ModDependency *deps, int n,
   for (int i = 0; i < n; i++) {
     if (deps[i].dep_type != DEP_REQUIRED)
       continue;
-    if (already_resolved(deps[i].project_id))
-      continue;
 
-    ModDepEntry entry;
-    if (!resolve_version(deps[i].project_id, deps[i].version_id, source,
-                         mc_version, modloader, &entry)) {
-      set->unresolved++;
-      log_phase(LOG_ERR, "ERROR: cannot resolve required dependency %s",
-                deps[i].project_id);
-      mark_resolved(deps[i].project_id); // 不再反复报错
-      continue;
-    }
-
-    if (!fetch_project_name(deps[i].project_id, source, entry.name,
-                            sizeof(entry.name)))
-      snprintf(entry.name, sizeof(entry.name), "%s", deps[i].project_id);
-
-    // 与已收集的必需依赖同 project 时比对版本（只在必需区 [opt_n..count) 查）
+    // 必需区内已有同 project：版本比对必须先于 already_resolved 短路，
+    // 否则同 project 被第二条链以不同版本要求时冲突分支永远不可达
     int dup = -1;
     for (int j = set->opt_n; j < set->count; j++) {
       if (strcmp(set->entries[j].project_id, deps[i].project_id) == 0) {
@@ -218,23 +207,41 @@ void collect_required_closure(ModDepSet *set, const ModDependency *deps, int n,
         break;
       }
     }
+    if (dup < 0 && already_resolved(deps[i].project_id))
+      continue; // 可选区/失败占位已处理过，不再解析与递归
+
+    ModDepEntry entry;
+    if (!resolve_version(deps[i].project_id, deps[i].version_id, source,
+                         mc_version, modloader, &entry)) {
+      if (dup >= 0)
+        continue; // 已收集过可用版本，重解析失败忽略（保留现有条目）
+      set->unresolved++;
+      log_phase(LOG_ERR, "ERROR: cannot resolve required dependency %s",
+                deps[i].project_id);
+      mark_resolved(deps[i].project_id); // 不再反复报错
+      continue;
+    }
+
     if (dup >= 0) {
-      if (strcmp(set->entries[dup].version_number, entry.version_number) == 0) {
-        mark_resolved(deps[i].project_id);
-        continue;
-      }
+      // 名字沿用已收集条目（同 project，避免多余的 detail 请求）
+      snprintf(entry.name, sizeof(entry.name), "%s", set->entries[dup].name);
+      if (strcmp(set->entries[dup].version_number, entry.version_number) == 0)
+        continue; // 版本一致且此前已递归，无需处理
       // 同一依赖被要求两个版本：黄字提示，取 date 较新者
       int use_new = strcmp(entry.date, set->entries[dup].date) > 0;
       log_phase(LOG_WARN, "version conflict: %s (%s vs %s), using %s",
-                entry.name, set->entries[dup].version_number,
+                set->entries[dup].name, set->entries[dup].version_number,
                 entry.version_number,
                 use_new ? entry.version_number
                         : set->entries[dup].version_number);
       if (use_new)
         set->entries[dup] = entry;
-      mark_resolved(deps[i].project_id);
       continue; // 该 project 此前已递归过，不重复递归
     }
+
+    if (!fetch_project_name(deps[i].project_id, source, entry.name,
+                            sizeof(entry.name)))
+      snprintf(entry.name, sizeof(entry.name), "%s", deps[i].project_id);
 
     // 追加进必需区
     if (set->count >= MOD_MAX_DEP_ENTRIES) {
@@ -417,6 +424,16 @@ int prompt_choice(ModDepSet *set, const char *main_title) {
           if (set->entries[i].version_number[0] == '\0')
             continue; // 解析失败的可选不可选
           add_selection(set, i, main_title, true);
+        }
+        // 补算后 selected 恢复升序（ModDepSet.selected 约定升序，下载顺序一致）
+        for (int i = 1; i < set->selected_count; i++) {
+          int key = set->selected[i];
+          int j = i - 1;
+          while (j >= 0 && set->selected[j] > key) {
+            set->selected[j + 1] = set->selected[j];
+            j--;
+          }
+          set->selected[j + 1] = key;
         }
       }
       if (!has_conflict)

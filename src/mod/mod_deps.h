@@ -34,7 +34,8 @@ typedef struct {
   char reasons[MOD_MAX_DEP_ENTRIES][160]; // 与 selected 平行（selected/required/required by X）
 } ModDepSet;
 
-// 依赖处理总入口：计算依赖 → 列表 → 选择 → 下载。返回 0=下载完成，-1=取消
+// 依赖处理总入口：计算依赖 → 列表 → 选择 → 下载。
+// 返回 0=全部下载成功，-1=用户取消，1=存在下载失败（已打印计数）
 int mod_deps_run(const char *mods_dir, const char *mc_version,
                  const char *modloader, int source,
                  const char *main_project_id, const char *main_title,
