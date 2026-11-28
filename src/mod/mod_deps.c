@@ -213,8 +213,15 @@ void collect_required_closure(ModDepSet *set, const ModDependency *deps, int n,
     ModDepEntry entry;
     if (!resolve_version(deps[i].project_id, deps[i].version_id, source,
                          mc_version, modloader, &entry)) {
-      if (dup >= 0)
-        continue; // 已收集过可用版本，重解析失败忽略（保留现有条目）
+      if (dup >= 0) {
+        // 已收集过可用版本，重解析失败忽略（保留现有条目）
+        log_phase(LOG_WARN, "requested version %s unavailable, keeping %s",
+                  deps[i].version_id && deps[i].version_id[0]
+                      ? deps[i].version_id
+                      : "latest",
+                  set->entries[dup].version_number);
+        continue;
+      }
       set->unresolved++;
       log_phase(LOG_ERR, "ERROR: cannot resolve required dependency %s",
                 deps[i].project_id);
@@ -234,9 +241,18 @@ void collect_required_closure(ModDepSet *set, const ModDependency *deps, int n,
                 entry.version_number,
                 use_new ? entry.version_number
                         : set->entries[dup].version_number);
-      if (use_new)
+      if (use_new) {
         set->entries[dup] = entry;
-      continue; // 该 project 此前已递归过，不重复递归
+        // 新版自身的依赖声明与旧版不同：补收冲突与必需闭包（project 已
+        // mark_resolved，环回被挡住不会死循环）
+        collect_conflicts(set, entry.deps, entry.dep_count, entry.name,
+                          source);
+        if (depth + 1 <= MOD_MAX_DEP_DEPTH)
+          collect_required_closure(set, entry.deps, entry.dep_count,
+                                   entry.name, depth + 1, source, mc_version,
+                                   modloader);
+      }
+      continue; // 该 project 此前已递归过，旧版的闭包已收集
     }
 
     if (!fetch_project_name(deps[i].project_id, source, entry.name,
@@ -415,26 +431,18 @@ int prompt_choice(ModDepSet *set, const char *main_title) {
         (buf[0] == 'r' || buf[0] == 'a' || buf[0] == 'n' || buf[0] == 'c')) {
       if (buf[0] == 'c')
         return -1;
-      if (buf[0] == 'r' || buf[0] == 'a') {
-        for (int i = set->opt_n; i < set->count; i++)
-          add_selection(set, i, main_title, false);
-      }
+      // [a] 先补可选（下标小）再补必需（下标大），selected 天然升序，
+      // 与 reasons[] 平行契约保持一致（不可事后单数组排序）
       if (buf[0] == 'a') {
         for (int i = 0; i < set->opt_n; i++) {
           if (set->entries[i].version_number[0] == '\0')
             continue; // 解析失败的可选不可选
           add_selection(set, i, main_title, true);
         }
-        // 补算后 selected 恢复升序（ModDepSet.selected 约定升序，下载顺序一致）
-        for (int i = 1; i < set->selected_count; i++) {
-          int key = set->selected[i];
-          int j = i - 1;
-          while (j >= 0 && set->selected[j] > key) {
-            set->selected[j + 1] = set->selected[j];
-            j--;
-          }
-          set->selected[j + 1] = key;
-        }
+      }
+      if (buf[0] == 'r' || buf[0] == 'a') {
+        for (int i = set->opt_n; i < set->count; i++)
+          add_selection(set, i, main_title, false);
       }
       if (!has_conflict)
         return 0;
