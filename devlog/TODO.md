@@ -1,5 +1,18 @@
 # TODO — 开发待办
 
+## 模组下载依赖处理（2026-11-28，计划已定，待实施）
+
+设计：`superpowers/specs/2026-11-28-mod-deps-design.md`（用户已批准，评审后定稿）；
+实施计划：`superpowers/plans/2026-11-28-mod-dependencies.md`。分支 `feat/mod-dependencies`。
+
+- [x] `src/mod/mod_api.{h,c}`：`ModDependency` / `MOD_MAX_DEPS 32` / `DEP_*`；`ModVersion` 加 `deps[]`、`date[]`；两源解析 dependencies 与 `date_published`/`fileDate`
+- [x] `src/common/log.{h,c}`：`D()` 淡色标记（`\002` 哨兵 → `\033[2m`，NO_COLOR 丢弃，与 `B()` 不重叠）；`docs/specs/cli-output-style.md` 登记
+- [x] `src/mod/mod_deps.{h,c}`（新）：`resolve_version`（过滤内 pinned 优先 → 回退 release + 黄字）、`fetch_project_name`、`collect_required_closure`（防环/深度 8/条目 64/版本冲突取较新）、`collect_conflicts`
+- [x] `src/mod/mod_deps.c` 交互层：`print_dep_list`（自底向上编号、可选淡色）、`prompt_choice`（`[r]equired [a]ll [n]one [C]ancel` + Manual "1 3"/"1-3" + 二次询问 `[y/N]`）、`expand_selected_optionals`、`print_download_summary`、`download_all`（`(i/N)` + 进度条 + cached 跳过 + 收尾计数）、`mod_deps_run` 编排
+- [x] `src/mod/mod_version_page.{h,c}`：`aaction_install` 返回 int + `NewModState*` 参数；无依赖走旧路径；取消不 free 留在版本页
+- [x] 验证：`make clean && make` 0 warning；Iris/Botania 真实走查、冲突构造、手动输入、二次询问、NO_COLOR 无 ANSI 残留、取消回版本页
+- [x] `devlog/CHANGELOG.md` 记录；README 移除 "does not handle mod dependencies"
+
 ## Microsoft 登录诊断（2026-11-24，已实施）
 
 背景：排查 TMCL 无法登录 Microsoft 账户，根因在账号侧——该账号拥有 Java 版授权

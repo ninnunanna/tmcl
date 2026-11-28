@@ -1,5 +1,39 @@
 # TMCL 开发日志
 
+## 2026-11-28 — feat: 模组下载依赖处理
+
+### 背景
+安装模组时此前只下载主模组文件，required/optional 依赖与 incompatible
+冲突一律忽略（README 曾注明 "does not handle mod dependencies"）。
+需求对齐与设计见 `superpowers/specs/2026-11-28-mod-deps-design.md`。
+
+### 变更
+- ✅ `src/mod/mod_api.{h,c}`：`ModVersion` 新增 `date[32]` 与
+  `deps[MOD_MAX_DEPS=32]/dep_count`；Modrinth `dependencies[]`
+  （required/optional/incompatible，embedded 丢弃）与 CurseForge
+  `dependencies[]`（relationType 3/2/5 映射三类，1/4/6 丢弃）随版本解析一并解析
+- ✅ `src/common/log.{h,c}`：`D()` 淡色标记（`\002` 哨兵 → `\033[2m`，
+  NO_COLOR/非 tty 丢弃，与 `B()` 段不重叠）；`docs/specs/cli-output-style.md` 登记
+- ✅ `src/mod/mod_deps.{h,c}`（新）：递归解析必需闭包（防环、深度 8、条目 64）、
+  版本解析（目标 MC/加载器过滤内 pinned `version_id` 优先 → 未命中回退最新
+  release + 黄字）、同项目版本冲突按发布日期取较新 + 黄字、incompatible 冲突
+  收集；交互层打印自底向上编号列表（可选淡色、必需正常、数字加粗）、选择提示
+  （`[R]equired [a]ll [n]one [C]ancel Manual("1 3"/"1-3")`，大写字母=默认项、
+  有冲突默认 C）、二次询问（有冲突仍继续/手动漏选 required，`[y/N]` 默认 N）、
+  下载原因清单 + `(i/N)` 进度 + 同名 (cached) 跳过 + 失败继续 + 收尾计数
+- ✅ `src/mod/mod_version_page.c`：`aaction_install` 改返回 int 并接依赖流程；
+  无依赖保持旧路径；取消/下载失败留在版本列表页（不释放列表、无 Press ENTER）
+- ✅ `src/mod/new_mod.c`：CurseForge 搜索 `searchFilter` 走
+  `http_url_encode`（修复带空格查询 curl exit 3 拒发、多词搜索永远失败的既有 bug）
+
+### 验证
+- `make clean && make` 0 warning 0 error
+- pty 驱动走查全矩阵 PASS：MR Iris 钉住 sodium 命中 + `(cached)`；Sodium Extra
+  手动 `"1 3"`/漏选 required 二次询问/非法输入重问/`[n]one`/`[a]ll`；LDL 双
+  incompatible 冲突红字 + 默认 `[C]ancel` + 二次询问；CF LBT → Fabric API 最新
+  Release 回退；断链注入下载失败 ERROR + 计数 + 回版本页；NO_COLOR 无
+  ANSI/哨兵残留；`Installing` 行与下一行之间无空行
+
 ## 2026-11-28 — fix: 模组版本类型字母按 R/B/A 分别着绿/黄/红
 
 ### 问题

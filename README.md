@@ -20,7 +20,7 @@ TMCL currently supports installing and launching the following game versions:
 - **Forge** — modern 1.13+ and legacy 1.7.10–1.12.2
 - **NeoForge** — 1.20.2 and above
 
-TMCL can load, manage, and download mods, but does not handle mod dependencies, shaders, resource packs, modpacks, or automatic OptiFine installation.
+TMCL can load, manage, and download mods, resolving and downloading their dependencies, but does not handle shaders, resource packs, modpacks, or automatic OptiFine installation.
 
 #### Other Features
 
