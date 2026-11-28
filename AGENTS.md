@@ -19,7 +19,7 @@ C + ncursesw 写的 TUI Minecraft Java 版启动器，GPLv3。
 
 构建需要 `gcc`、ncursesw、cjson、pthread；Makefile 只链 `-lncursesw -lcjson -lpthread`，**不链接 libcurl**。运行时外部命令：`curl`（全部 HTTP）、`unzip`（解 Forge 包）、`java`（跑 Forge/NeoForge processors）。安装步骤、外部命令与 HTTP/JSON 层细节见 `docs/specs/dependencies.md`。
 
-→ 加网络功能时**不要**引入 libcurl，统一走 `src/common/http.h`（`http_get_memory` / `http_post_memory` / `http_download_file`），JSON 文件走 `src/common/json.h`；`download_source=BMCLAPI` 的镜像优先/失败回退由 HTTP 层透明处理（`src/common/mirror.c`），调用点无需关心。
+→ 加网络功能时**不要**引入 libcurl，统一走 `src/common/http.h`（`http_get_memory` / `http_post_memory` / `http_download_file`），JSON 文件走 `src/common/json.h`；`download_source=BMCLAPI` 时的镜像映射由 HTTP 层透明处理（`src/common/mirror.c`，命中映射只走镜像、不回退官方），调用点无需关心。
 
 ## 目录结构
 
@@ -28,7 +28,7 @@ src/
 ├── main.c              # 入口：ncurses 初始化、4 页导航与大循环
 ├── common/
 │   ├── http.c,h        # 公共 HTTP：fork/exec curl、内存响应/文件下载、取消
-│   ├── mirror.c,h      # BMCLAPI 镜像：URL 映射与开关（优先镜像，失败回退官方）
+│   ├── mirror.c,h      # BMCLAPI 镜像：URL 映射与开关（选中后只走镜像）
 │   ├── json.c,h        # JSON 文件读写（json_read_file / json_write_file）
 │   ├── log.c,h         # CLI 输出：>>> / ==> /  -> 三级结构、颜色、加粗、线程安全
 │   └── file.c,h        # 文件读取与父目录创建
@@ -104,7 +104,7 @@ build/                  # .o 产物，目录结构与 src/ 对应
 | 1 | `memory` | `auto`（显示 `auto(N)`） | 读 /proc/meminfo 取 70% MemAvailable，夹 512–32768 MB，失败回退 2048 | 是 |
 | 2 | `game_dir` | `$HOME/.minecraft` | 游戏目录 | 是 |
 | 3 | `jvm_args` | `""` | 全局追加 JVM 参数 | 是 |
-| 4 | `download_source` | `Official` | Official / BMCLAPI（BMCLAPI = 优先镜像，失败回退官方，见 `docs/specs/dependencies.md`） | 是 |
+| 4 | `download_source` | `Official` | Official / BMCLAPI（BMCLAPI = 选中后只走镜像，不回退官方，见 `docs/specs/dependencies.md`） | 是 |
 | 5 | `mod_source` | `CurseForge` | CurseForge / Modrinth | 是 |
 | 6 | `lib_threads` | `16` | libraries 下载线程数 | 是 |
 | 7 | `ast_threads` | `96` | assets 下载线程数 | 是 |

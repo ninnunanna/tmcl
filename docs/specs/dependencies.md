@@ -32,15 +32,17 @@ sudo apt install gcc libncurses-dev libcjson-dev curl unzip
 
 ## BMCLAPI 镜像
 
-`download_source=BMCLAPI` 时，HTTP 层优先请求镜像、失败再回退官方，调用点无需关心
-当前用的是哪个源。
+`download_source=BMCLAPI` 时，HTTP 层对能映射的 URL 只请求镜像，失败直接按失败返回，
+不再回退官方；调用点无需关心当前用的是哪个源。
 
 - 开关与 URL 映射：`src/common/mirror.c` 的 `mirror_set_enabled()` / `mirror_enabled()` /
   `mirror_rewrite()`。`mirror_rewrite()` 是纯字符串映射，不联网。
-- 调用：`src/common/http.c` 每个 HTTP 请求先试镜像，失败改走官方。
+- 调用：`src/common/http.c` 在请求前调用 `mirror_rewrite()`，命中映射的 URL 只走镜像，
+  失败即返回；映射不到的 URL 直连官方。
 - 配置同步：`src/config/config.c` 的 `sync_mirror()`，在启动读配置、切换
   `download_source`、重置配置时调用。
 - 例外：`http_post_memory()` 不走镜像；账号 API、Modrinth/CurseForge、
   authlib-injector 始终直连官方。
+- 结果：镜像缺文件或不可达时，安装与 check & complete 会直接失败，不会改走官方。
 - 映射表（host → 路径规则）与「不映射」清单写在 `src/common/mirror.c` 顶部注释里，
   加新规则时同步那里。

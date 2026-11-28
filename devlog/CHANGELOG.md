@@ -1,5 +1,32 @@
 # TMCL 开发日志
 
+## 2026-11-28 — fix: BMCLAPI 下载不再回退官方源
+
+### 背景
+`download_source=BMCLAPI` 原先语义是「镜像优先、失败回退官方」：`http_get_memory()`
+与 `http_download_file()` 命中镜像映射后，失败还会再请求一次官方地址。安装页与
+「版本配置 → check & complete」因此可能在用户不知情时改走官方源，与「按配置选源」
+不符。
+
+### 变更
+- ✅ `src/common/http.c`：命中 `mirror_rewrite()` 后只请求镜像，失败按失败返回，
+  不再回退官方；无法映射的 URL 与 `http_post_memory()` 行为不变。
+- ✅ `src/version/install.c`：manifest 拉取失败提示去掉写死的 "from Mojang"，
+  改为提示检查下载源与网络。
+- ✅ 同步表述：`src/common/mirror.h`、`src/config/config.c`、`AGENTS.md`、
+  `docs/specs/dependencies.md`、`devlog/TODO.md`（历史条目保留日期并注明新语义）。
+
+### 验证
+- `make clean && make` 0 warning
+- 临时 harness（伪 curl：镜像返回 22，官方返回 0）：
+  - BMCLAPI 模式下载返回 -1、GET 返回空串，请求记录只有镜像地址，无官方请求；
+  - Official 模式直达官方。
+- tmux 实跑 BMCLAPI（临时 HOME）：
+  - 镜像正常：安装页从 `bmclapi2.bangbang93.com/mc/game/version_manifest_v2.json`
+    拉到版本列表；
+  - 伪 curl 让镜像返回 22：底部显示 "Failed to fetch the version manifest; check
+    the download source and network."，请求记录中没有官方 manifest 请求。
+
 ## 2026-11-28 — docs: README 开发进度拆为「已实现 / 未实现」
 
 ### 背景

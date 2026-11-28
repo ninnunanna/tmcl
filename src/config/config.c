@@ -17,7 +17,7 @@ void config_from_json(cJSON *json, ConfigState *state);
 static int detect_memory_mb(void);
 
 // download_source 是第 4 项（下标 4）。http 层用这个开关决定请求镜像还是官方
-// 地址（Official = 只走官方，BMCLAPI = 优先镜像、失败回退官方）。
+// 地址（Official = 只走官方，BMCLAPI = 只走镜像，不回退官方）。
 static void sync_mirror(const ConfigState *state) {
   mirror_set_enabled(strcmp(state->items[4].value, "BMCLAPI") == 0);
 }

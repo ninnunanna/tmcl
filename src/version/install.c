@@ -44,8 +44,8 @@ void install_page(VersionState *vstate, ConfigState *cstate) {
   fetch_versions(&s, types[s.type_sel]);
   if (s.versions_count == 0)
     snprintf(notice, sizeof(notice),
-             "Failed to fetch the version manifest from Mojang; check your "
-             "network.");
+             "Failed to fetch the version manifest; check the download source "
+             "and network.");
 
   int row, col;
   while (1) {

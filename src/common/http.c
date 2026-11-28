@@ -394,20 +394,16 @@ char *http_url_encode(const char *s) {
 
 // ======================== BMCLAPI 镜像 ========================
 //
-// 配置为 BMCLAPI 时优先请求镜像地址；镜像没有对应端点（mirror_rewrite 返回
-// 0）或请求失败，再回退官方地址。账号 API、Mod 站等不在映射表里的 URL 行为
-// 不变，POST 不映射（账号 / 认证接口没有镜像端点）。
+// 配置为 BMCLAPI 时，命中 mirror_rewrite() 的 URL 只请求镜像地址：镜像失败
+// 就按失败返回，不再回退官方。镜像没有对应端点（mirror_rewrite 返回 0）的
+// URL 仍直连官方；账号 API、Mod 站等不在映射表里，POST 也不映射（账号 / 认证
+// 接口没有镜像端点）。
 
 char *http_get_memory(const char *url, const char *content_type,
                       const HttpOpts *opts) {
   char alt[2048];
-  if (mirror_enabled() && mirror_rewrite(url, alt, sizeof(alt))) {
-    char *body = http_get_memory_once(alt, content_type, opts);
-    // 连接失败时 curl 也会返回空串（不是 NULL），空响应同样回退官方
-    if (body != NULL && body[0] != '\0')
-      return body;
-    free(body);
-  }
+  if (mirror_enabled() && mirror_rewrite(url, alt, sizeof(alt)))
+    return http_get_memory_once(alt, content_type, opts);
   return http_get_memory_once(url, content_type, opts);
 }
 
@@ -420,10 +416,7 @@ char *http_post_memory(const char *url, const char *body,
 HttpResult http_download_file(const char *url, const char *dest,
                               const HttpOpts *opts) {
   char alt[2048];
-  if (mirror_enabled() && mirror_rewrite(url, alt, sizeof(alt))) {
-    HttpResult r = http_download_file_once(alt, dest, opts);
-    if (r == HTTP_OK || r == HTTP_CANCELED)
-      return r; // 成功或用户取消：不再回退官方
-  }
+  if (mirror_enabled() && mirror_rewrite(url, alt, sizeof(alt)))
+    return http_download_file_once(alt, dest, opts);
   return http_download_file_once(url, dest, opts);
 }

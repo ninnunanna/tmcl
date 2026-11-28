@@ -287,7 +287,8 @@ NeoForge 是 Forge 的后继者（社区分裂产物），启动机制与 Forge 
   - HTTP 与 JSON 层：网络一律走 `src/common/http.h`（`http_get_memory` / `http_post_memory` /
     `http_download_file`），JSON 文件走 `src/common/json.h`（`json_read_file` / `json_write_file`）；
     未显式指定时 connect timeout 默认 15s（`http.h:18`）。
-  - BMCLAPI：`download_source=BMCLAPI` 时先镜像、失败回退官方；开关与映射在
+  - BMCLAPI：`download_source=BMCLAPI` 时先镜像、失败回退官方（2026-11-28 起改为
+    只走镜像、不回退官方）；开关与映射在
     `src/common/mirror.c`（`mirror_set_enabled` / `mirror_enabled` / `mirror_rewrite`），
     调用在 `src/common/http.c`，配置同步是 `src/config/config.c` 的 `sync_mirror()`；
     `http_post_memory` 不走镜像，账号、Modrinth/CurseForge、authlib-injector 始终直连官方；
@@ -367,7 +368,7 @@ NeoForge 是 Forge 的后继者（社区分裂产物），启动机制与 Forge 
 - [ ] 下载进度条：安装与模组下载期间只有 `printf` 文本日志，没有单行刷新进度
 - [ ] 文件 SHA1 校验：manifest 里已有 sha1，目前只校验 PK 魔数与文件存在性
 - [ ] 资源包 / 光影包管理（对应 `resourcepacks/`、`shaderpacks/`）
-- [x] BMCLAPI 下载源接线：`download_source=BMCLAPI` 时优先镜像、失败回退官方（2026-11-25，见 `docs/bmclapi-mirror.md`）
+- [x] BMCLAPI 下载源接线：`download_source=BMCLAPI` 时优先镜像、失败回退官方（2026-11-25）；2026-11-28 改为只走镜像、不回退官方（见 `docs/specs/dependencies.md`）
 - [ ] quilt 加载器：安装器与 `init_versions` 不认 quilt，目前只作为模组筛选条件存在
 - [ ] 版本级 `memory` 输入校验：现在走 `atoi()`，填 `abc` 会得到 `-Xmx0m`（全局有 `strtol` 校验）
 - [ ] 固定长度字段的 `strncpy` 统一改成 `snprintf`，去掉 `Makefile` 里的 `-Wno-stringop-truncation`
