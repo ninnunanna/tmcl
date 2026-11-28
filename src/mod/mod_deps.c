@@ -3,9 +3,11 @@
 #include "common/http.h"
 #include "common/json.h"
 #include "common/log.h"
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 // ==================== 模块内状态 ====================
 // 已解析过的 project_id（防环/去重）；mod_deps_run 开头重置并预置主模组 id
@@ -277,22 +279,353 @@ void collect_conflicts(ModDepSet *set, const ModDependency *deps, int n,
   }
 }
 
-// ==================== 总入口（Task 4 实现）====================
+// ==================== 依赖列表 ====================
+// 显示顺序自上而下 = entries[0..count-1]，编号 = count - i（底行 = 1）
+void print_dep_list(const ModDepSet *set) {
+  int conflicts = set->conflict_count + set->unresolved;
+  if (conflicts > 0)
+    log_phase(LOG_INFO, "%d dependencies, %d conflicts", set->count,
+              conflicts);
+  else
+    log_phase(LOG_INFO, "%d dependencies", set->count);
+
+  for (int i = 0; i < set->count; i++) {
+    const ModDepEntry *e = &set->entries[i];
+    int num = set->count - i;
+    const char *tag = e->dep_type == DEP_OPTIONAL ? "opt" : "req";
+    if (e->dep_type == DEP_OPTIONAL && e->version_number[0] == '\0')
+      log_note(B("%2d") "  " D("%-3s  %-32s %s"), num, tag, e->name,
+               "(no compatible release)");
+    else if (e->dep_type == DEP_OPTIONAL)
+      log_note(B("%2d") "  " D("%-3s  %-32s %s"), num, tag, e->name,
+               e->version_number);
+    else
+      log_note(B("%2d") "  %-3s  %-32s %s", num, tag, e->name,
+               e->version_number);
+  }
+  for (int i = 0; i < set->conflict_count; i++)
+    log_phase(LOG_ERR, "ERROR: Conflict: %s", set->conflicts[i]);
+  if (conflicts > 0)
+    log_phase(LOG_ERR, "It is highly recommended to cancel due to conflict");
+}
+
+// ==================== 选择交互 ====================
+// 读一行并去换行；EOF 返回 NULL
+static char *read_line(char *buf, size_t size) {
+  if (!fgets(buf, (int)size, stdin))
+    return NULL;
+  char *nl = strchr(buf, '\n');
+  if (nl)
+    *nl = '\0';
+  return buf;
+}
+
+// 危险确认（默认 N；EOF 视作拒绝）
+static bool confirm_danger(const char *msg) {
+  log_phase(LOG_ERR, "%s", msg);
+  char buf[16];
+  if (!read_line(buf, sizeof(buf)))
+    return false;
+  return buf[0] == 'y' || buf[0] == 'Y';
+}
+
+// 解析数字 token：N 或 A-B；合法返回 true（b>=a）
+static bool parse_num_token(const char *tok, int *a, int *b) {
+  const char *p = tok;
+  int digits = 0;
+  while (*p && isdigit((unsigned char)*p)) {
+    p++;
+    digits++;
+  }
+  if (digits == 0)
+    return false;
+  *a = atoi(tok);
+  if (*p == '\0') {
+    *b = *a;
+    return true;
+  }
+  if (*p != '-')
+    return false;
+  const char *q = p + 1;
+  digits = 0;
+  while (*q && isdigit((unsigned char)*q)) {
+    q++;
+    digits++;
+  }
+  if (digits == 0 || *q != '\0')
+    return false;
+  *b = atoi(p + 1);
+  return *b >= *a;
+}
+
+// 选中 entries[idx] 并写原因：可选 = (selected)；必需 = parent 是主模组
+// 直接 required 记 (required)，深层记 (required by <parent>)
+static void add_selection(ModDepSet *set, int idx, const char *main_title,
+                          bool is_optional) {
+  if (set->selected_count >= MOD_MAX_DEP_ENTRIES)
+    return;
+  set->selected[set->selected_count] = idx;
+  char *r = set->reasons[set->selected_count];
+  if (is_optional) {
+    snprintf(r, sizeof(set->reasons[set->selected_count]), "(selected)");
+  } else {
+    const char *parent = g_parents[idx];
+    if (parent[0] && strcmp(parent, main_title) != 0)
+      snprintf(r, sizeof(set->reasons[set->selected_count]),
+               "(required by %s)", parent);
+    else
+      snprintf(r, sizeof(set->reasons[set->selected_count]), "(required)");
+  }
+  set->selected_count++;
+}
+
+// 0=已选定（selected/reasons 就绪），-1=取消
+int prompt_choice(ModDepSet *set, const char *main_title) {
+  int has_conflict = set->conflict_count > 0 || set->unresolved > 0;
+
+  for (;;) {
+    log_step(LOG_INFO, "Choose what dependencies to install:");
+    // 大写字母 = 默认项（回车）：无冲突默认 R，有冲突默认 C
+    if (has_conflict)
+      log_phase(LOG_INFO,
+                "[r]equired  [a]ll  [n]one  [C]ancel  Manual(e.g. \"1 3\", \"1-3\")");
+    else
+      log_phase(LOG_INFO,
+                "[R]equired  [a]ll  [n]one  [c]ancel  Manual(e.g. \"1 3\", \"1-3\")");
+
+    char buf[64];
+    if (!read_line(buf, sizeof(buf)))
+      return -1; // EOF 视作取消
+    for (char *p = buf; *p; p++)
+      *p = (char)tolower((unsigned char)*p);
+    if (buf[0] == '\0') // 空行 = 默认
+      snprintf(buf, sizeof(buf), "%s", has_conflict ? "c" : "r");
+
+    set->selected_count = 0;
+
+    // 单字母选项
+    if (strlen(buf) == 1 &&
+        (buf[0] == 'r' || buf[0] == 'a' || buf[0] == 'n' || buf[0] == 'c')) {
+      if (buf[0] == 'c')
+        return -1;
+      if (buf[0] == 'r' || buf[0] == 'a') {
+        for (int i = set->opt_n; i < set->count; i++)
+          add_selection(set, i, main_title, false);
+      }
+      if (buf[0] == 'a') {
+        for (int i = 0; i < set->opt_n; i++) {
+          if (set->entries[i].version_number[0] == '\0')
+            continue; // 解析失败的可选不可选
+          add_selection(set, i, main_title, true);
+        }
+      }
+      if (!has_conflict)
+        return 0;
+      // 有冲突且不是取消：二次询问（含 [n]one——主模组仍会被安装）
+      if (confirm_danger(
+              "Are you sure you want to continue despite the conflict? [y/N]"))
+        return 0;
+      continue;
+    }
+
+    // 手动数字列表：空格/逗号分隔，token 形如 N 或 A-B，取值 1..count
+    unsigned char sel[MOD_MAX_DEP_ENTRIES] = {0};
+    bool invalid = false;
+    char *saveptr = NULL;
+    char *tok = strtok_r(buf, " ,", &saveptr);
+    if (!tok)
+      invalid = true;
+    while (tok && !invalid) {
+      int a, b;
+      if (!parse_num_token(tok, &a, &b) || a < 1 || b > set->count)
+        invalid = true;
+      else
+        for (int n = a; n <= b; n++)
+          sel[set->count - n] = 1; // 显示编号 → entries 索引
+      tok = strtok_r(NULL, " ,", &saveptr);
+    }
+    if (invalid) {
+      log_phase(LOG_ERR, "Invalid input, try again");
+      continue;
+    }
+    // 解析失败的可选不可选
+    for (int i = 0; i < set->opt_n && !invalid; i++)
+      if (sel[i] && set->entries[i].version_number[0] == '\0')
+        invalid = true;
+    if (invalid) {
+      log_phase(LOG_ERR, "Invalid input, try again");
+      continue;
+    }
+    for (int i = 0; i < set->count; i++)
+      if (sel[i])
+        add_selection(set, i, main_title, i < set->opt_n);
+
+    // 漏选必需条目：黄字提醒一次 + 确认
+    bool missing = false;
+    for (int i = set->opt_n; i < set->count; i++)
+      if (!sel[i]) {
+        missing = true;
+        break;
+      }
+    if (missing) {
+      log_phase(LOG_WARN, "Some required dependencies are not selected");
+      if (!confirm_danger("Continue anyway? [y/N]"))
+        continue;
+    }
+    if (!has_conflict)
+      return 0;
+    if (confirm_danger(
+            "Are you sure you want to continue despite the conflict? [y/N]"))
+      return 0;
+  }
+}
+
+// ==================== 补算选中可选的必需闭包 ====================
+// 0=继续下载，-1=新冲突且用户拒绝（已回滚，回到选择）
+int expand_selected_optionals(ModDepSet *set, const char *mc_version,
+                              const char *modloader) {
+  int saved_count = set->count;
+  int saved_conf = set->conflict_count;
+  int saved_un = set->unresolved;
+  int saved_resolved = g_resolved_count;
+
+  for (int k = 0; k < set->selected_count; k++) {
+    int i = set->selected[k];
+    if (i >= set->opt_n)
+      continue;
+    const ModDepEntry *e = &set->entries[i];
+    collect_required_closure(set, e->deps, e->dep_count, e->name, 1, e->source,
+                             mc_version, modloader);
+  }
+
+  if (set->conflict_count > saved_conf || set->unresolved > saved_un) {
+    for (int i = saved_conf; i < set->conflict_count; i++)
+      log_phase(LOG_ERR, "ERROR: Conflict: %s", set->conflicts[i]);
+    if (!confirm_danger("Continue despite new conflicts? [y/N]")) {
+      // 回滚本次补算（g_resolved 一并回退，重新选择后可再补算）
+      set->count = saved_count;
+      set->conflict_count = saved_conf;
+      set->unresolved = saved_un;
+      g_resolved_count = saved_resolved;
+      return -1;
+    }
+  }
+
+  // 新增必需条目并入下载集，原因 = 引入它的可选
+  for (int j = saved_count; j < set->count; j++) {
+    if (set->selected_count >= MOD_MAX_DEP_ENTRIES)
+      break;
+    set->selected[set->selected_count] = j;
+    snprintf(set->reasons[set->selected_count],
+             sizeof(set->reasons[set->selected_count]), "(required by %s)",
+             g_parents[j][0] ? g_parents[j] : "a selected mod");
+    set->selected_count++;
+  }
+  return 0;
+}
+
+// ==================== 下载 ====================
+void print_download_summary(const ModDepSet *set, const char *main_filename) {
+  log_step(LOG_INFO, "Downloading %d mods", 1 + set->selected_count);
+  log_note("  %s  %s", main_filename, "(selected)");
+  for (int k = 0; k < set->selected_count; k++) {
+    int i = set->selected[k];
+    log_note("  %s  %s", set->entries[i].filename, set->reasons[k]);
+  }
+}
+
+// 主模组 → selected 升序逐个下载；0=全部成功，1=有失败
+int download_all(const ModDepSet *set, const char *mods_dir,
+                 const char *main_filename, const char *main_url) {
+  int total = 1 + set->selected_count;
+  int ok = 0, fail = 0;
+  char dest[1280];
+  HttpOpts opts = {0};
+  opts.max_time_sec = 60;
+  opts.progress_bar = 1;
+
+  log_phase(LOG_INFO, "(1/%d) %s", total, main_filename);
+  snprintf(dest, sizeof(dest), "%s/%s", mods_dir, main_filename);
+  if (http_download_file(main_url, dest, &opts) == HTTP_OK)
+    ok++;
+  else {
+    fail++;
+    log_phase(LOG_ERR, "ERROR: download failed: %s", main_filename);
+  }
+
+  for (int k = 0; k < set->selected_count; k++) {
+    const ModDepEntry *e = &set->entries[set->selected[k]];
+    snprintf(dest, sizeof(dest), "%s/%s", mods_dir, e->filename);
+    if (access(dest, F_OK) == 0) {
+      log_phase(LOG_INFO, "(%d/%d) %s (cached)", k + 2, total, e->filename);
+      ok++;
+      continue;
+    }
+    log_phase(LOG_INFO, "(%d/%d) %s", k + 2, total, e->filename);
+    if (http_download_file(e->download_url, dest, &opts) == HTTP_OK)
+      ok++;
+    else {
+      fail++;
+      log_phase(LOG_ERR, "ERROR: download failed: %s", e->filename);
+    }
+  }
+
+  if (fail == 0)
+    log_task(LOG_OK, "Download complete: %d/%d", ok, total);
+  else
+    log_task(LOG_ERR, "Download finished with %d error(s): %d/%d", fail, ok,
+             total);
+  return fail == 0 ? 0 : 1;
+}
+
+// ==================== 总入口 ====================
 int mod_deps_run(const char *mods_dir, const char *mc_version,
                  const char *modloader, int source,
                  const char *main_project_id, const char *main_title,
                  const char *main_filename, const char *main_url,
                  const ModDependency *main_deps, int main_dep_count) {
-  (void)mods_dir;
-  (void)mc_version;
-  (void)modloader;
-  (void)source;
-  (void)main_project_id;
-  (void)main_title;
-  (void)main_filename;
-  (void)main_url;
-  (void)main_deps;
-  (void)main_dep_count;
+  ModDepSet set;
+  memset(&set, 0, sizeof(set));
   reset_dep_tracking();
-  return -1; /* Task 4 实现 */
+  mark_resolved(main_project_id); // 预置主模组，防环回
+
+  log_step(LOG_INFO, "Calculating dependencies");
+
+  // 主模组直接 optional → entries[0..opt_n)
+  for (int i = 0; i < main_dep_count && set.count < MOD_MAX_DEP_ENTRIES; i++) {
+    if (main_deps[i].dep_type != DEP_OPTIONAL)
+      continue;
+    ModDepEntry e;
+    resolve_version(main_deps[i].project_id, main_deps[i].version_id, source,
+                    mc_version, modloader, &e);
+    // 解析失败：占位条目（version/filename 空），列表可见但不可选
+    if (!fetch_project_name(main_deps[i].project_id, source, e.name,
+                            sizeof(e.name)))
+      snprintf(e.name, sizeof(e.name), "%s", main_deps[i].project_id);
+    e.dep_type = DEP_OPTIONAL;
+    e.source = source;
+    set.entries[set.count++] = e;
+    mark_resolved(main_deps[i].project_id); // 闭包不重复处理同一 project
+  }
+  set.opt_n = set.count;
+
+  // 必需闭包 + 主模组自身冲突
+  collect_required_closure(&set, main_deps, main_dep_count, main_title, 1,
+                           source, mc_version, modloader);
+  collect_conflicts(&set, main_deps, main_dep_count, main_title, source);
+
+  print_dep_list(&set);
+
+  for (;;) {
+    if (prompt_choice(&set, main_title) < 0) {
+      log_task(LOG_WARN, "Cancelled");
+      return -1;
+    }
+    if (expand_selected_optionals(&set, mc_version, modloader) == 0)
+      break;
+  }
+
+  print_download_summary(&set, main_filename);
+  download_all(&set, mods_dir, main_filename, main_url);
+  return 0;
 }

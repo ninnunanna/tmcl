@@ -59,4 +59,23 @@ void collect_required_closure(ModDepSet *set, const ModDependency *deps, int n,
 void collect_conflicts(ModDepSet *set, const ModDependency *deps, int n,
                        const char *parent_name, int source);
 
+// ---------- 交互与下载（mod_deps.c 内部流程，非 static 免 -Wunused-function）----------
+
+// 打印依赖列表（可选在上、编号自底向上）与冲突区
+void print_dep_list(const ModDepSet *set);
+
+// 选择交互：0=已选定（结果在 selected/reasons），-1=取消
+int prompt_choice(ModDepSet *set, const char *main_title);
+
+// 补算选中可选的必需闭包并入下载集；新引入冲突且用户拒绝 → 回滚返回 -1
+int expand_selected_optionals(ModDepSet *set, const char *mc_version,
+                              const char *modloader);
+
+// 下载前原因清单
+void print_download_summary(const ModDepSet *set, const char *main_filename);
+
+// 主模组 → 依赖逐个下载；0=全部成功，1=有失败
+int download_all(const ModDepSet *set, const char *mods_dir,
+                 const char *main_filename, const char *main_url);
+
 #endif /* MOD_DEPS_H */
