@@ -415,8 +415,13 @@ void collect_required_closure(ModDepSet *set, const ModDependency *deps, int n,
         continue;
       }
       set->unresolved++;
+      // 解析失败也拉一次名字：报错显示名字而非裸 project_id（如 CF 的 1689768）
+      char dep_name[128];
+      if (!fetch_project_name(deps[i].project_id, source, dep_name,
+                              sizeof(dep_name), NULL, 0))
+        snprintf(dep_name, sizeof(dep_name), "%s", deps[i].project_id);
       log_phase(LOG_ERR, "ERROR: cannot resolve required dependency %s",
-                deps[i].project_id);
+                dep_name);
       mark_resolved(deps[i].project_id); // 不再反复报错
       continue;
     }

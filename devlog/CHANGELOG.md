@@ -1,5 +1,23 @@
 # TMCL 开发日志
 
+## 2026-11-28 — fix: 必需依赖解析失败时显示名字而非裸 ID
+
+### 背景
+用户实测报告：CurseForge 源给 neoforge-26.1 装 JEI 时输出
+`ERROR: cannot resolve required dependency 1689768`——裸数字 ID 无法辨识。
+根因是必需依赖解析失败分支只打 `project_id`（CurseForge 是纯数字），
+不拉名字；对比可选依赖失败时已能显示名字。
+
+### 变更
+- ✅ `src/mod/mod_deps.c`：`collect_required_closure()` 解析失败分支先
+  best-effort `fetch_project_name()` 再打 ERROR，取不到回退 `project_id`
+  （如 `1689768` → `MezzConfig`）。
+
+### 验证
+- 链接 harness 直接调 `collect_required_closure`（CF 1689768、26.1）：
+  输出 `ERROR: cannot resolve required dependency MezzConfig` ✓
+- `make clean && make` 0 warning
+
 ## 2026-11-28 — fix: 修复模组搜索连续 0 结果后 double free 崩溃
 
 ### 背景
