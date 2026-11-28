@@ -4,9 +4,13 @@
 #include "common/json.h"
 #include "common/log.h"
 #include <ctype.h>
+#include <dirent.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 // ==================== 模块内状态 ====================
@@ -151,7 +155,8 @@ bool resolve_version(const char *project_id, const char *pinned_version_id,
 
 // ==================== 项目名 ====================
 bool fetch_project_name(const char *project_id, int source,
-                        char *name, size_t name_size) {
+                        char *name, size_t name_size, char *slug,
+                        size_t slug_size) {
   char url[2048];
   char api_header[256];
   const char *headers[1] = {0};
@@ -191,7 +196,192 @@ bool fetch_project_name(const char *project_id, int source,
     return false;
 
   snprintf(name, name_size, "%s", detail.title);
+  if (slug)
+    snprintf(slug, slug_size, "%s", detail.slug);
   return true;
+}
+
+// ==================== jar 内 mod id 提取 ====================
+// cJSON 对象取字符串字段（本地 helper，mod_api 的 json_str 是 static）
+static const char *mjd_str(cJSON *obj, const char *key) {
+  cJSON *v = obj ? cJSON_GetObjectItem(obj, key) : NULL;
+  return (v && cJSON_IsString(v)) ? v->valuestring : NULL;
+}
+
+// 解析 unzip 解出的元数据文件：JSON 类走 cjson，TOML 类按行找 modId
+static bool parse_mod_id(const char *path, char *out, size_t out_size) {
+  cJSON *root = json_read_file(path);
+  if (root) {
+    // fabric: 根 "id"；quilt: "quilt_loader"."id"；mcmod.info: 数组首元素 "modid"
+    const char *id = mjd_str(root, "id");
+    if (!id || !id[0]) {
+      cJSON *ql = cJSON_GetObjectItem(root, "quilt_loader");
+      id = mjd_str(ql, "id");
+    }
+    if (!id || !id[0]) {
+      cJSON *arr0 =
+          cJSON_IsArray(root) ? cJSON_GetArrayItem(root, 0) : NULL;
+      id = mjd_str(arr0, "modid");
+    }
+    bool ok = id && id[0];
+    if (ok)
+      snprintf(out, out_size, "%s", id);
+    cJSON_Delete(root);
+    return ok;
+  }
+  // TOML：逐行找首个 "modId"（允许前后空格与引号）
+  FILE *f = fopen(path, "r");
+  if (!f)
+    return false;
+  char line[512];
+  bool ok = false;
+  while (fgets(line, sizeof(line), f)) {
+    char *p = line;
+    while (*p == ' ' || *p == '\t')
+      p++;
+    if (strncmp(p, "modId", 5) != 0)
+      continue;
+    p += 5;
+    while (*p == ' ' || *p == '\t')
+      p++;
+    if (*p != '=')
+      continue;
+    p++;
+    while (*p == ' ' || *p == '\t')
+      p++;
+    size_t n = 0;
+    if (*p == '"' || *p == '\'') {
+      char q = *p++;
+      while (*p && *p != q && n + 1 < out_size)
+        out[n++] = *p++;
+    } else {
+      while (*p && *p != ' ' && *p != '\t' && *p != '\r' && *p != '\n' &&
+             *p != '#' && n + 1 < out_size)
+        out[n++] = *p++;
+    }
+    out[n] = '\0';
+    ok = n > 0;
+    break;
+  }
+  fclose(f);
+  return ok;
+}
+
+// 依次试 5 种元数据候选，命中即停；全失败返回 false
+bool jar_mod_id(const char *jar_path, char *out, size_t out_size) {
+  static const char *candidates[] = {"fabric.mod.json",
+                                     "quilt.mod.json",
+                                     "META-INF/neoforge.mods.toml",
+                                     "META-INF/mods.toml",
+                                     "mcmod.info"};
+  for (size_t c = 0; c < sizeof(candidates) / sizeof(candidates[0]); c++) {
+    char tmp[96];
+    snprintf(tmp, sizeof(tmp), "/tmp/tmcl_modid_%d.json", (int)getpid());
+    remove(tmp);
+    pid_t pid = fork();
+    if (pid == 0) {
+      // 子进程：unzip -p <jar> <candidate> 输出重定向到临时文件
+      int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+      if (fd < 0)
+        _exit(1);
+      dup2(fd, STDOUT_FILENO);
+      close(fd);
+      int devnull = open("/dev/null", O_WRONLY);
+      if (devnull >= 0) {
+        dup2(devnull, STDERR_FILENO);
+        close(devnull);
+      }
+      execlp("unzip", "unzip", "-p", jar_path, candidates[c], (char *)NULL);
+      _exit(1);
+    }
+    if (pid < 0)
+      continue;
+    int status = 0;
+    waitpid(pid, &status, 0);
+    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0)
+      continue; // jar 打不开或该候选不存在
+    if (access(tmp, F_OK) != 0)
+      continue;
+    if (parse_mod_id(tmp, out, out_size)) {
+      remove(tmp);
+      return true;
+    }
+  }
+  return false;
+}
+
+// ==================== 已装集合 ====================
+// 扫 mods 目录所有 *.jar / *.jar.disabled，提取 jar 内 mod id 建集合；
+// 返回存储条数并写 *count；opendir 失败返回 0
+int build_installed(const char *mods_dir, char ids[][128], char files[][256],
+                    int max, int *count) {
+  *count = 0;
+  DIR *dir = opendir(mods_dir);
+  if (!dir)
+    return 0;
+  struct dirent *de;
+  while ((de = readdir(dir)) && *count < max) {
+    size_t len = strlen(de->d_name);
+    if (len < 4)
+      continue;
+    const char *suffix = de->d_name + len - 4; // ".jar"
+    if (strcasecmp(suffix, ".jar") != 0) {
+      if (len < 13)
+        continue;
+      suffix = de->d_name + len - 13; // ".jar.disabled"
+      if (strcasecmp(suffix, ".jar.disabled") != 0)
+        continue;
+    }
+    char path[1280];
+    snprintf(path, sizeof(path), "%s/%s", mods_dir, de->d_name);
+    char id[128];
+    if (!jar_mod_id(path, id, sizeof(id)))
+      continue;
+    bool dup = false;
+    for (int i = 0; i < *count; i++)
+      if (strcasecmp(ids[i], id) == 0) {
+        dup = true;
+        break;
+      }
+    if (dup)
+      continue;
+    snprintf(ids[*count], 128, "%s", id);
+    snprintf(files[*count], 256, "%s", de->d_name);
+    (*count)++;
+  }
+  closedir(dir);
+  return *count;
+}
+
+// 给每个可解析条目填 installed/old_file：
+// 1=目标文件名已存在（同版本缓存）2=同 id 旧文件在（将替换）0=未装
+void mark_installed(ModDepSet *set, const char *mods_dir) {
+  char ids[MOD_MAX_INSTALLED][128];
+  char files[MOD_MAX_INSTALLED][256];
+  int n = 0;
+  build_installed(mods_dir, ids, files, MOD_MAX_INSTALLED, &n);
+
+  for (int i = 0; i < set->count; i++) {
+    ModDepEntry *e = &set->entries[i];
+    if (e->version_number[0] == '\0')
+      continue; // 解析失败条目无已装状态
+    char path[1280];
+    snprintf(path, sizeof(path), "%s/%s", mods_dir, e->filename);
+    if (access(path, F_OK) == 0) {
+      e->installed = 1;
+      continue;
+    }
+    // 按 slug 与 jar 内 id 比对（MR/CF 的 slug 与 jar 内 id 同源）；
+    // slug 缺失（detail 拉取失败）时回退 project_id
+    const char *key = e->slug[0] ? e->slug : e->project_id;
+    for (int j = 0; j < n; j++) {
+      if (strcasecmp(ids[j], key) == 0) {
+        e->installed = 2;
+        snprintf(e->old_file, sizeof(e->old_file), "%s", files[j]);
+        break;
+      }
+    }
+  }
 }
 
 // ==================== 必需依赖闭包 ====================
@@ -232,8 +422,9 @@ void collect_required_closure(ModDepSet *set, const ModDependency *deps, int n,
     }
 
     if (dup >= 0) {
-      // 名字沿用已收集条目（同 project，避免多余的 detail 请求）
+      // 名字与 slug 沿用已收集条目（同 project，避免多余的 detail 请求）
       snprintf(entry.name, sizeof(entry.name), "%s", set->entries[dup].name);
+      snprintf(entry.slug, sizeof(entry.slug), "%s", set->entries[dup].slug);
       if (strcmp(set->entries[dup].version_number, entry.version_number) == 0)
         continue; // 版本一致且此前已递归，无需处理
       // 同一依赖被要求两个版本：黄字提示，取 date 较新者
@@ -258,7 +449,7 @@ void collect_required_closure(ModDepSet *set, const ModDependency *deps, int n,
     }
 
     if (!fetch_project_name(deps[i].project_id, source, entry.name,
-                            sizeof(entry.name)))
+                            sizeof(entry.name), entry.slug, sizeof(entry.slug)))
       snprintf(entry.name, sizeof(entry.name), "%s", deps[i].project_id);
 
     // 追加进必需区
@@ -295,7 +486,8 @@ void collect_conflicts(ModDepSet *set, const ModDependency *deps, int n,
     if (set->conflict_count >= 8)
       return;
     char name[128];
-    if (!fetch_project_name(deps[i].project_id, source, name, sizeof(name)))
+    if (!fetch_project_name(deps[i].project_id, source, name, sizeof(name),
+                            NULL, 0))
       snprintf(name, sizeof(name), "%s", deps[i].project_id);
     snprintf(set->conflicts[set->conflict_count],
              sizeof(set->conflicts[set->conflict_count]),
@@ -322,14 +514,15 @@ void print_dep_list(const ModDepSet *set) {
     if (e->version_number[0] == '\0')
       snprintf(vdisp, sizeof(vdisp), "%s", "(no compatible release)");
     else
-      snprintf(vdisp, sizeof(vdisp), "%s%s", e->version_number,
+      snprintf(vdisp, sizeof(vdisp), "%s%s%s", e->version_number,
                e->version_flag == 1   ? " (beta)"
                : e->version_flag == 2 ? " (alpha)"
-                                      : "");
+                                      : "",
+               e->installed > 0 ? " (installed)" : "");
     if (e->dep_type == DEP_OPTIONAL)
-      log_note(B("%2d") "  " D("%-3s  %-32s %s"), num, tag, e->name, vdisp);
+      log_note2(B("%d") "  " D("%-3s  %-32s %s"), num, tag, e->name, vdisp);
     else
-      log_note(B("%2d") "  %-3s  %-32s %s", num, tag, e->name, vdisp);
+      log_note2(B("%d") "  %-3s  %-32s %s", num, tag, e->name, vdisp);
   }
   for (int i = 0; i < set->conflict_count; i++)
     log_phase(LOG_ERR, "ERROR: Conflict: %s", set->conflicts[i]);
@@ -478,12 +671,13 @@ int prompt_choice(ModDepSet *set, const char *main_title) {
       log_phase(LOG_ERR, "Invalid input, try again");
       continue;
     }
-    // 解析失败的可选不可选
-    for (int i = 0; i < set->opt_n && !invalid; i++)
+    // 解析失败的可选不可选：报具体编号，与语法非法区分
+    int bad = -1;
+    for (int i = 0; i < set->opt_n && bad < 0; i++)
       if (sel[i] && set->entries[i].version_number[0] == '\0')
-        invalid = true;
-    if (invalid) {
-      log_phase(LOG_ERR, "Invalid input, try again");
+        bad = set->count - i; // 显示编号
+    if (bad > 0) {
+      log_phase(LOG_ERR, "dependency %d is unavailable, try again", bad);
       continue;
     }
     for (int i = 0; i < set->count; i++)
@@ -557,10 +751,10 @@ int expand_selected_optionals(ModDepSet *set, const char *mc_version,
 // ==================== 下载 ====================
 void print_download_summary(const ModDepSet *set, const char *main_filename) {
   log_step(LOG_INFO, "Downloading %d mods", 1 + set->selected_count);
-  log_note("  %s  %s", main_filename, "(selected)");
+  log_note("%s  %s", main_filename, "(selected)");
   for (int k = 0; k < set->selected_count; k++) {
     int i = set->selected[k];
-    log_note("  %s  %s", set->entries[i].filename, set->reasons[k]);
+    log_note("%s  %s", set->entries[i].filename, set->reasons[k]);
   }
 }
 
@@ -571,7 +765,7 @@ int download_all(const ModDepSet *set, const char *mods_dir,
   int ok = 0, fail = 0;
   char dest[1280];
   HttpOpts opts = {0};
-  opts.max_time_sec = 60;
+  opts.max_time_sec = 1200; // 大文件慢网络需要长时间；后续做成配置项
   opts.progress_bar = 1;
 
   log_phase(LOG_INFO, "(1/%d) %s", total, main_filename);
@@ -591,10 +785,23 @@ int download_all(const ModDepSet *set, const char *mods_dir,
       ok++;
       continue;
     }
+    // 旧版本已装：先警告再下载，下载成功后才删旧文件（失败时旧版保留）
+    bool replacing = e->old_file[0] != '\0';
+    if (replacing)
+      log_phase(LOG_WARN, "WARNING: %s is already installed, replacing with %s",
+                e->old_file, e->filename);
     log_phase(LOG_INFO, "(%d/%d) %s", k + 2, total, e->filename);
-    if (http_download_file(e->download_url, dest, &opts) == HTTP_OK)
+    if (http_download_file(e->download_url, dest, &opts) == HTTP_OK) {
       ok++;
-    else {
+      if (replacing) {
+        char old_path[1280];
+        snprintf(old_path, sizeof(old_path), "%s/%s", mods_dir, e->old_file);
+        remove(old_path);
+        snprintf(old_path, sizeof(old_path), "%s/%s.disabled", mods_dir,
+                 e->old_file);
+        remove(old_path);
+      }
+    } else {
       fail++;
       log_phase(LOG_ERR, "ERROR: download failed: %s", e->filename);
     }
@@ -630,7 +837,7 @@ int mod_deps_run(const char *mods_dir, const char *mc_version,
                     mc_version, modloader, &e);
     // 解析失败：占位条目（version/filename 空），列表可见但不可选
     if (!fetch_project_name(main_deps[i].project_id, source, e.name,
-                            sizeof(e.name)))
+                            sizeof(e.name), e.slug, sizeof(e.slug)))
       snprintf(e.name, sizeof(e.name), "%s", main_deps[i].project_id);
     e.dep_type = DEP_OPTIONAL;
     e.source = source;
@@ -644,6 +851,8 @@ int mod_deps_run(const char *mods_dir, const char *mc_version,
                            source, mc_version, modloader);
   collect_conflicts(&set, main_deps, main_dep_count, main_title, source);
 
+  mark_installed(&set, mods_dir); // 列表 (installed) 显示与替换状态
+
   print_dep_list(&set);
 
   for (;;) {
@@ -654,6 +863,9 @@ int mod_deps_run(const char *mods_dir, const char *mc_version,
     if (expand_selected_optionals(&set, mc_version, modloader) == 0)
       break;
   }
+
+  // 补算可能新增条目：重跑一次，新条目的已装/替换状态才能被下载阶段识别
+  mark_installed(&set, mods_dir);
 
   print_download_summary(&set, main_filename);
   // 下载失败需传回调用方（aaction_install 以非 0 留在版本页，与取消一致）
