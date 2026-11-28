@@ -279,14 +279,22 @@ bool mod_search_dld_json(NewModState *state) {
     snprintf(api_header, sizeof(api_header), "x-api-key: %s",
              CURSEFORGE_API_KEY);
     headers[header_count++] = api_header;
+    // searchFilter 必须 URL 编码（与 MR 分支一致），带空格的查询才会让 curl
+    // 直接以 exit 3 拒发请求（此前多词 CF 搜索永远失败）
+    char *enc_query = http_url_encode(state->search[0] ? state->search : "");
+    if (!enc_query) {
+      clear();
+      mvprintw(3, 2, "FIELD to get json !!!");
+      return 1;
+    }
     snprintf(url, sizeof(url),
              "https://api.curseforge.com/v1/mods/search?"
              "gameId=432&classId=6&sortField=2&sortOrder=desc"
              "&searchFilter=%s"
              "%s"
              "%s",
-             state->search[0] ? state->search : "", gameVer_param,
-             loader_param);
+             enc_query, gameVer_param, loader_param);
+    free(enc_query);
     dest = "/tmp/tmcl_cf_mod_search_result.json";
   }
 
