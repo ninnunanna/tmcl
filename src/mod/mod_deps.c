@@ -626,6 +626,6 @@ int mod_deps_run(const char *mods_dir, const char *mc_version,
   }
 
   print_download_summary(&set, main_filename);
-  download_all(&set, mods_dir, main_filename, main_url);
-  return 0;
+  // 下载失败需传回调用方（aaction_install 以非 0 留在版本页，与取消一致）
+  return download_all(&set, mods_dir, main_filename, main_url);
 }
