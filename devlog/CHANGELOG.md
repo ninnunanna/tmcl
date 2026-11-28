@@ -21,8 +21,6 @@ Press ENTER 暂停、大文件下载 60s 超时、列表外观与手动输入报
   `dependency N is unavailable, try again` 与语法非法 `Invalid input` 两种
 - ✅ `src/mod/mod_version_page.c`：取消与下载失败路径 `Press [ENTER] to return.`
   暂停后再回 TUI；无依赖路径下载超时同样 1200s
-- ✅ 顺带修复的既有 bug：CurseForge 搜索 `searchFilter` 未 URL 编码导致多词
-  搜索 curl exit 3 永远失败（`src/mod/new_mod.c`）
 
 ### 验证
 - `make clean && make` 0 warning 0 error
