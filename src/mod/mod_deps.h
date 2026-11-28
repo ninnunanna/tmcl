@@ -15,6 +15,7 @@ typedef struct {
   char download_url[1024];     // 可直接下载的 URL
   char version_number[64];     // 显示的版本号
   char date[32];               // ISO 字符串，版本冲突取较新时比较用
+  int version_flag;            // 0=release 1=beta 2=alpha（列表标 (beta)/(alpha) 用）
   int dep_type;                // DEP_REQUIRED / DEP_OPTIONAL
   int source;                  // SOURCE_MODRINTH / SOURCE_CURSEFORGE
   ModDependency deps[MOD_MAX_DEPS]; // 该版本自身的依赖声明（递归与补算用）

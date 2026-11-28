@@ -42,7 +42,8 @@ static bool already_resolved(const char *project_id) {
 
 // ==================== 版本解析 ====================
 // 下载该 project 的版本 JSON → mod_api_parse_versions 过滤 →
-// pinned 精确命中优先 → 否则第一条 release；失败返回 false、out 置零。
+// pinned 精确命中优先 → 否则 release → beta → alpha 三级回退；
+// 失败返回 false、out 置零。
 bool resolve_version(const char *project_id, const char *pinned_version_id,
                      int source, const char *mc_version,
                      const char *modloader, ModDepEntry *out) {
@@ -108,12 +109,14 @@ bool resolve_version(const char *project_id, const char *pinned_version_id,
       }
     }
   }
-  // 未钉 / 未命中：取第一条 release；未命中且回退成功 → 黄字提示
+  // 未钉 / 未命中：release → beta → alpha 三级回退；回退成功且原本钉住 → 黄字提示
   if (idx < 0) {
-    for (int i = 0; i < n; i++) {
-      if (vers[i].release_type == 0) {
-        idx = i;
-        break;
+    for (int tier = 0; tier < 3 && idx < 0; tier++) {
+      for (int i = 0; i < n; i++) {
+        if (vers[i].release_type == tier) {
+          idx = i;
+          break;
+        }
       }
     }
     if (idx >= 0 && source == SOURCE_MODRINTH && pinned_version_id &&
@@ -135,6 +138,7 @@ bool resolve_version(const char *project_id, const char *pinned_version_id,
            mv->download_url);
   snprintf(out->version_number, sizeof(out->version_number), "%s",
            mv->version_number);
+  out->version_flag = mv->release_type;
   snprintf(out->date, sizeof(out->date), "%s", mv->date);
   out->dep_type = DEP_REQUIRED;
   out->source = source;
@@ -314,15 +318,18 @@ void print_dep_list(const ModDepSet *set) {
     const ModDepEntry *e = &set->entries[i];
     int num = set->count - i;
     const char *tag = e->dep_type == DEP_OPTIONAL ? "opt" : "req";
-    if (e->dep_type == DEP_OPTIONAL && e->version_number[0] == '\0')
-      log_note(B("%2d") "  " D("%-3s  %-32s %s"), num, tag, e->name,
-               "(no compatible release)");
-    else if (e->dep_type == DEP_OPTIONAL)
-      log_note(B("%2d") "  " D("%-3s  %-32s %s"), num, tag, e->name,
-               e->version_number);
+    char vdisp[96];
+    if (e->version_number[0] == '\0')
+      snprintf(vdisp, sizeof(vdisp), "%s", "(no compatible release)");
     else
-      log_note(B("%2d") "  %-3s  %-32s %s", num, tag, e->name,
-               e->version_number);
+      snprintf(vdisp, sizeof(vdisp), "%s%s", e->version_number,
+               e->version_flag == 1   ? " (beta)"
+               : e->version_flag == 2 ? " (alpha)"
+                                      : "");
+    if (e->dep_type == DEP_OPTIONAL)
+      log_note(B("%2d") "  " D("%-3s  %-32s %s"), num, tag, e->name, vdisp);
+    else
+      log_note(B("%2d") "  %-3s  %-32s %s", num, tag, e->name, vdisp);
   }
   for (int i = 0; i < set->conflict_count; i++)
     log_phase(LOG_ERR, "ERROR: Conflict: %s", set->conflicts[i]);
