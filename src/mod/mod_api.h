@@ -24,6 +24,7 @@ typedef struct {
 typedef struct {
   char id[64];
   char title[128];
+  char slug[128];        // MR 根 slug / CF data.slug，依赖已装比对用
   char description[512];
   int downloads;
   int followers;         // CurseForge 无此字段，填 0

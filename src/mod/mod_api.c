@@ -97,6 +97,7 @@ static bool parse_mr_detail(cJSON *root, ModDetail *out) {
   memset(out, 0, sizeof(ModDetail));
   safe_copy(out->id, sizeof(out->id), json_str(root, "id"));
   safe_copy(out->title, sizeof(out->title), json_str(root, "title"));
+  safe_copy(out->slug, sizeof(out->slug), json_str(root, "slug"));
   safe_copy(out->description, sizeof(out->description),
             json_str(root, "description"));
   out->downloads = json_int(root, "downloads");
@@ -141,6 +142,7 @@ static bool parse_cf_detail(cJSON *root, ModDetail *out) {
   if (cJSON_IsNumber(id_obj))
     snprintf(out->id, sizeof(out->id), "%d", id_obj->valueint);
   safe_copy(out->title, sizeof(out->title), json_str(data, "name"));
+  safe_copy(out->slug, sizeof(out->slug), json_str(data, "slug"));
   safe_copy(out->description, sizeof(out->description),
             json_str(data, "summary"));
   out->downloads = json_int(data, "downloadCount");
