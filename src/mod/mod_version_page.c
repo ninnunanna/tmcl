@@ -3,6 +3,7 @@
 #include "common/http.h"
 #include "common/json.h"
 #include "common/log.h"
+#include "mod_deps.h"
 #include "new_mod.h"
 #include <cjson/cJSON.h>
 #include <dirent.h>
@@ -202,15 +203,38 @@ void rander_mod_version(ModVersionState *state, NewModState *NewModState) {
   mvprintw(row - 1, 33, "%s", state->install_as);
 }
 
-void aaction_install(ModVersionState *state) {
+// 0=已完成下载（返回搜索页），-1=取消（留在版本列表页）
+int aaction_install(ModVersionState *state, NewModState *NewModState) {
   ModVersion *mv = &state->versions[state->selected];
   char dest[1280]; // mods_dir(1023) + "/" + filename(255) + NUL = 1280
   snprintf(dest, sizeof(dest), "%s/%s", state->mods_dir, mv->filename);
-
+  int src = (strcmp(NewModState->source, "Modrinth") == 0)
+                ? SOURCE_MODRINTH
+                : SOURCE_CURSEFORGE;
+  endwin();
+  if (mv->dep_count > 0) {
+    log_task_open("Installing " B("%s"), mv->filename);
+    log_phase(LOG_INFO, "Target version: %s (%s, %s)",
+              NewModState->version_name, state->mc_version,
+              state->modloader);
+    log_phase(LOG_INFO, "Target directory: %s", state->mods_dir);
+    int rc = mod_deps_run(state->mods_dir, state->mc_version,
+                          state->modloader, src, NewModState->mod_id,
+                          NewModState->mod_title, mv->filename,
+                          mv->download_url, mv->deps, mv->dep_count);
+    if (rc != 0) { // 取消：不下载任何文件，留在版本列表页
+      refresh();
+      return -1;
+    }
+    printf("\nPress [ENTER] to return.");
+    getchar();
+    refresh();
+    return 0;
+  }
+  // 无依赖：保持现状
   HttpOpts opts = {0};
   opts.max_time_sec = 60;
   opts.progress_bar = 1;
-  endwin();
   log_task_open("Downloading " B("%s"), mv->filename);
   // 执行下载
   if (http_download_file(mv->download_url, dest, &opts) != HTTP_OK)
@@ -220,6 +244,7 @@ void aaction_install(ModVersionState *state) {
   printf("\nPress [ENTER] to return.");
   getchar();
   refresh();
+  return 0;
 }
 
 // ========== 主函数 ==========
@@ -296,11 +321,12 @@ void mod_version_page(ModVersionState *state, NewModState *NewModState) {
 
     switch (action) {
     case 0:
-      aaction_install(state);
-      free(state->versions);
-      state->versions = NULL;
-      return;
-      break;
+      if (aaction_install(state, NewModState) == 0) {
+        free(state->versions);
+        state->versions = NULL;
+        return;
+      }
+      break; // 取消：留在版本列表页循环
     case 1:
       break;
     case 2:
