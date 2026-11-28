@@ -11,6 +11,8 @@
 #define LOG_LINE_MAX 1024
 /* 加粗标记：B() 展开出来的哨兵字符，输出前转成 ANSI 或丢弃 */
 #define BOLD_MARK '\001'
+/* 淡色标记：D() 展开出来的哨兵字符，输出前转成 \033[2m 或丢弃 */
+#define DIM_MARK '\002'
 
 static pthread_mutex_t g_log_lock = PTHREAD_MUTEX_INITIALIZER;
 
@@ -68,7 +70,8 @@ static size_t put_arrow(char *line, size_t cap, size_t n, const char *arrow,
 /*
  * 统一出口：arrow 是行首记号（">>>" / "==>" / " ->"，附加信息行传 "   "），
  * color 为 NULL 表示这一行不染箭头（附加信息行）。
- * 消息里的 BOLD_MARK 在允许颜色时转成加粗，否则直接丢弃。
+ * 消息里的 BOLD_MARK 在允许颜色时转成加粗、DIM_MARK 转成淡色，
+ * 否则标记直接丢弃。
  * 整行拼好后加锁一次 fwrite，避免多线程撕裂。
  */
 static void emit_line(const char *arrow, const char *color, const char *fmt,
@@ -86,6 +89,7 @@ static void emit_line(const char *arrow, const char *color, const char *fmt,
   n = puts_str(line, cap, n, " ");
 
   int bold = 0;
+  int dim = 0;
   for (const char *p = msg; *p != '\0'; p++) {
     if (n >= cap) {
       cut = 1;
@@ -95,6 +99,13 @@ static void emit_line(const char *arrow, const char *color, const char *fmt,
       if (color_on) {
         n = puts_str(line, cap, n, bold ? "\033[0m" : "\033[1m");
         bold = !bold;
+      }
+      continue;
+    }
+    if (*p == DIM_MARK) {
+      if (color_on) {
+        n = puts_str(line, cap, n, dim ? "\033[0m" : "\033[2m");
+        dim = !dim;
       }
       continue;
     }
