@@ -299,6 +299,38 @@ static int parse_mr_versions(cJSON *root, const char *mc_version,
       }
     }
 
+    // 发布日期（版本冲突取较新时比较用）
+    safe_copy(mv->date, sizeof(mv->date), json_str(ver, "date_published"));
+
+    // 依赖声明：required/optional/incompatible 三类，embedded 丢弃
+    cJSON *deps = cJSON_GetObjectItem(ver, "dependencies");
+    if (cJSON_IsArray(deps)) {
+      int n = cJSON_GetArraySize(deps);
+      for (int j = 0; j < n && mv->dep_count < MOD_MAX_DEPS; j++) {
+        cJSON *dep = cJSON_GetArrayItem(deps, j);
+        const char *dtype = json_str(dep, "dependency_type");
+        int t = -1;
+        if (strcmp(dtype, "required") == 0)
+          t = DEP_REQUIRED;
+        else if (strcmp(dtype, "optional") == 0)
+          t = DEP_OPTIONAL;
+        else if (strcmp(dtype, "incompatible") == 0)
+          t = DEP_INCOMPATIBLE;
+        if (t < 0)
+          continue;
+        ModDependency *md = &mv->deps[mv->dep_count];
+        memset(md, 0, sizeof(ModDependency));
+        safe_copy(md->project_id, sizeof(md->project_id),
+                  json_str(dep, "project_id"));
+        // version_id 为 null 时留空串（= 未钉住）
+        cJSON *vid = cJSON_GetObjectItem(dep, "version_id");
+        if (cJSON_IsString(vid))
+          safe_copy(md->version_id, sizeof(md->version_id), vid->valuestring);
+        md->dep_type = t;
+        mv->dep_count++;
+      }
+    }
+
     mv->source = SOURCE_MODRINTH;
     count++;
   }
@@ -380,6 +412,35 @@ static int parse_cf_versions(cJSON *root, ModVersion **out) {
 
     // CF 文件级别无 loaders 字段，填入 "Forge" 占位
     safe_copy(mv->loaders, sizeof(mv->loaders), "Forge");
+
+    // 发布日期（版本冲突取较新时比较用）
+    safe_copy(mv->date, sizeof(mv->date), json_str(file, "fileDate"));
+
+    // 依赖声明：relationType 3=Required 2=Optional 5=Incompatible，1/4/6 丢弃
+    cJSON *deps = cJSON_GetObjectItem(file, "dependencies");
+    if (cJSON_IsArray(deps)) {
+      int n = cJSON_GetArraySize(deps);
+      for (int j = 0; j < n && mv->dep_count < MOD_MAX_DEPS; j++) {
+        cJSON *dep = cJSON_GetArrayItem(deps, j);
+        int rt = json_int(dep, "relationType");
+        int t = -1;
+        if (rt == 3)
+          t = DEP_REQUIRED;
+        else if (rt == 2)
+          t = DEP_OPTIONAL;
+        else if (rt == 5)
+          t = DEP_INCOMPATIBLE;
+        if (t < 0)
+          continue;
+        ModDependency *md = &mv->deps[mv->dep_count];
+        memset(md, 0, sizeof(ModDependency));
+        // CF 只有 modId（数字），version_id 恒空
+        snprintf(md->project_id, sizeof(md->project_id), "%d",
+                 json_int(dep, "modId"));
+        md->dep_type = t;
+        mv->dep_count++;
+      }
+    }
 
     mv->source = SOURCE_CURSEFORGE;
     count++;

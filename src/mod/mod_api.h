@@ -34,6 +34,20 @@ typedef struct {
   int source;
 } ModDetail;
 
+// ---------- 统一依赖 ----------
+#define MOD_MAX_DEPS 32
+
+// 统一依赖类型（两源映射后只剩三类，embedded/tool/include 丢弃）
+#define DEP_REQUIRED     0
+#define DEP_OPTIONAL     1
+#define DEP_INCOMPATIBLE 2
+
+typedef struct {
+  char project_id[64];   // Modrinth project_id / CurseForge modId 数字字符串
+  char version_id[64];   // Modrinth 钉住的 version id；未钉/CurseForge 为空串
+  int dep_type;          // DEP_REQUIRED / DEP_OPTIONAL / DEP_INCOMPATIBLE
+} ModDependency;
+
 // ---------- 统一版本（可下载文件）----------
 typedef struct {
   char version_id[64];     // Modrinth version id / CurseForge file id
@@ -45,6 +59,9 @@ typedef struct {
   char game_versions[512]; // 支持的 MC 版本，空格分隔
   char loaders[256];       // 支持的 modloader，空格分隔
   int source;
+  char date[32];                        // MR date_published / CF fileDate（ISO，版本冲突取较新用）
+  ModDependency deps[MOD_MAX_DEPS];     // 该版本的依赖声明
+  int dep_count;
 } ModVersion;
 
 // ---------- 解析函数 ----------
