@@ -531,7 +531,9 @@ void print_dep_list(const ModDepSet *set) {
   }
   for (int i = 0; i < set->conflict_count; i++)
     log_phase(LOG_ERR, "ERROR: Conflict: %s", set->conflicts[i]);
-  if (conflicts > 0)
+  // incompatible 声明是软冲突（指向的模组本就不下载），只有必需依赖解析失败
+  // （unresolved）才强烈建议取消
+  if (set->unresolved > 0)
     log_phase(LOG_ERR, "It is highly recommended to cancel due to conflict");
 }
 
@@ -607,7 +609,9 @@ static void add_selection(ModDepSet *set, int idx, const char *main_title,
 
 // 0=已选定（selected/reasons 就绪），-1=取消
 int prompt_choice(ModDepSet *set, const char *main_title) {
-  int has_conflict = set->conflict_count > 0 || set->unresolved > 0;
+  // 硬冲突 = 必需依赖解析失败（unresolved）；incompatible 声明是软冲突
+  // （指向的模组本就不下载），不翻转默认项、不二次确认
+  int has_conflict = set->unresolved > 0;
 
   for (;;) {
     log_step(LOG_INFO, "Choose what dependencies to install:");

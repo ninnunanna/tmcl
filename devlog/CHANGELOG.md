@@ -1,5 +1,27 @@
 # TMCL 开发日志
 
+## 2026-11-28 — fix: incompatible 声明降级为软冲突
+
+### 背景
+用户反馈：incompatible 声明（如 LambDynamicLights 声明与 Sodium Dynamic
+Lights / RyoamicLights 冲突）指向的模组本就不会被下载，属于"可选级"提示，
+不应触发 `It is highly recommended to cancel` + 默认 [C]ancel + 二次确认，
+否则装一个纯必选依赖正常的模组也要被拦一次。
+
+### 变更
+- ✅ `src/mod/mod_deps.c`：硬冲突收紧为「必需依赖解析失败」（`unresolved > 0`）；
+  incompatible 声明仍是软冲突——照旧显示红 `ERROR: Conflict:` 行、计数行仍含
+  冲突数，但不再打印 highly recommended、不翻转默认项（默认回到 [R]equired）、
+  首次选择不二次确认。选中可选依赖后新引入的冲突仍保留二次确认
+  （`expand_selected_optionals` 不变）。
+
+### 验证
+- 链接 harness 直调 `print_dep_list`/`prompt_choice`：软冲突（2 incompatible）
+  输出 `1 dependencies, 2 conflicts` + 红行 + **无** highly recommended +
+  `[R]equired`、`r` 直接返回不确认；硬冲突（1 unresolved）仍打印
+  highly recommended + `[C]ancel` + `r` 触发二次确认 ✓
+- `make clean && make` 0 warning；pty 驱动全矩阵回归 PASS
+
 ## 2026-11-28 — fix: 必需依赖解析失败时显示名字而非裸 ID
 
 ### 背景
