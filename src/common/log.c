@@ -160,6 +160,13 @@ void log_note(const char *fmt, ...) {
   va_end(ap);
 }
 
+void log_note2(const char *fmt, ...) {
+  va_list ap;
+  va_start(ap, fmt);
+  emit_line(" ", NULL, fmt, ap, 0); /* 1 空格箭头位 + 1 空格分隔 = 2 空格 */
+  va_end(ap);
+}
+
 void log_item(int idx, int total, const char *label, int fail) {
   char head[64];
   char line[LOG_LINE_MAX];

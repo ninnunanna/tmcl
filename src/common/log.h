@@ -36,6 +36,8 @@ void log_step(LogStatus st, const char *fmt, ...);
 void log_phase(LogStatus st, const char *fmt, ...);
 /* 附加信息：4 空格缩进，不带箭头、不染色 */
 void log_note(const char *fmt, ...);
+/* 附加信息：2 空格缩进（依赖列表行，数字落第 3 列），不带箭头、不染色 */
+void log_note2(const char *fmt, ...);
 /* 逐项结果行："  (n/total) label"，失败时行尾红色 FAIL；total <= 0 省略计数器 */
 void log_item(int idx, int total, const char *label, int fail);
 

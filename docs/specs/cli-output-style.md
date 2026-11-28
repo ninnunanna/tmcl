@@ -143,6 +143,20 @@ log_step(LOG_ERR, "ERROR: %d file(s) failed to download", n);
 
 `Press Enter to return...` 这类等待输入的提示保持现状，不加箭头、不染色。
 
+### 3.4 依赖列表行（2 空格，编号第 3 列）
+
+模组依赖列表挂在 `==> Choose what dependencies to install:` 下面，实现为
+`log_note2()`：2 空格 = 箭头位 1 列 + 分隔 1 列，编号直接顶格起，**没有计数器**。
+
+```
+==> Choose what dependencies to install:
+  2  opt  Open Parties and Claims          (no compatible release)
+  1  req  Fabric API                       0.166.2+26.3
+```
+
+- 编号自底向上（最底 = 1），加粗；可选依赖整段淡色（`D()`，见 §2.1 第 3 条）。
+- 已安装的依赖行尾标 `(installed)`，beta/alpha 回退的版本标 `(beta)`/`(alpha)`。
+
 ## 4. 完整示例（定稿样张）
 
 ```
