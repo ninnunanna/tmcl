@@ -222,7 +222,9 @@ int aaction_install(ModVersionState *state, NewModState *NewModState) {
                           state->modloader, src, NewModState->mod_id,
                           NewModState->mod_title, mv->filename,
                           mv->download_url, mv->deps, mv->dep_count);
-    if (rc != 0) { // 取消(-1)或下载失败(1)：不返回搜索页，留在版本列表页
+    if (rc != 0) { // 取消(-1)或下载失败(1)：暂停后留在版本列表页，不返回搜索页
+      printf("\nPress [ENTER] to return.");
+      getchar();
       refresh();
       return -1;
     }
@@ -233,7 +235,7 @@ int aaction_install(ModVersionState *state, NewModState *NewModState) {
   }
   // 无依赖：保持现状
   HttpOpts opts = {0};
-  opts.max_time_sec = 60;
+  opts.max_time_sec = 1200; // 大文件慢网络需要长时间；后续做成配置项
   opts.progress_bar = 1;
   log_task_open("Downloading " B("%s"), mv->filename);
   // 执行下载
