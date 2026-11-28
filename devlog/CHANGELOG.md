@@ -1,5 +1,51 @@
 # TMCL 开发日志
 
+## 2026-11-28 — docs: README 开发进度拆为「已实现 / 未实现」
+
+### 背景
+模组依赖下载（`src/mod/mod_deps.c`）已落地，但 README 仍写着「不包含模组依赖
+处理」，且开发进度只按版本类型零散罗列，看不出哪些已做完、哪些还没做。
+
+### 变更
+- ✅ `README.md` / `README.zh.md` 的 Development Status / 开发进度改为
+  `#### Implemented` / `#### 已实现` 与 `#### Not Implemented` / `#### 未实现`
+  两组清单，中英对称：
+  - 已实现：安装与启动（原版 / Fabric / Forge 含 legacy / NeoForge）、账户
+    （MS 设备码 / 离线 / LittleSkin / 自定义 Yggdrasil）、模组（搜索 / 安装 /
+    管理 + 依赖与冲突解析）、配置（全局 / 版本级 Java 路径、内存、JVM 参数）、
+    版本维护（check & complete / 重命名 / 删除）
+  - 未实现：整合包、光影包与资源包、OptiFine、Quilt、本地化、下载进度条、
+    SHA1 文件校验
+- ✅ 已实现一栏不收录过于基础的内容（按键导航、配置读写等见「操作说明」与
+  「数据目录」）。
+
+### 验证
+- 逐条对照 `devlog/TODO.md` 未勾选项与 `src/` 实际实现；依赖解析见
+  `src/mod/mod_deps.c`，入口 `src/mod/mod_version_page.c:221`
+- 两个 README 的小节层级与条目顺序一一对应，无过时描述残留
+
+## 2026-11-28 — feat: Version 页按 n 时先显示 loading
+
+### 背景
+`new_version()` 一进去 `install_page()` 就同步拉版本 manifest（最长 60s），
+此期间版本页已被 `clear()` 抹成空白，界面看上去像卡死。
+
+### 变更
+- ✅ `src/version/version.c` 的 `version_page()`：`case 'n'` 改在 `clear()`
+  之前处理——先在上一帧的倒数第二行（`row - 2`，第 4 列）打印 `loading ...`
+  并 `refresh()`，再 `new_version()`。不提前清屏，版本列表与底部操作栏保持
+  原样，只有这一行提示；进入安装页后由安装页自己清屏重画，返回时版本页照常
+  重绘，loading 消失。
+- ✅ 原 `switch` 里的 `case 'n'` 留空（执行已上移），避免重复进入安装页；
+  光标停在 `[n]ew` 上按 Enter 的路径未改动。
+
+### 验证
+- `make clean && make` 0 warning
+- tmux 实跑：Version 页按 `n` 后 0.25s 抓屏，版本列表原样保留、第 29/30 行
+  （倒数第二行）出现 `loading ...`、底部栏未动；拉取完成后进入安装页
+  （Type/Version/Mod Loader/Name + `[ start installation ]`）；安装页 `q`
+  返回后 loading 消失、列表与底部栏正常 ✓
+
 ## 2026-11-28 — fix: incompatible 声明降级为软冲突
 
 ### 背景

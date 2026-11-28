@@ -13,21 +13,23 @@ and is distributed under the terms of the GNU General Public License version 3 (
 
 ### Development Status
 
-TMCL currently supports installing and launching the following game versions:
+#### Implemented
 
-- **Vanilla** — all release, snapshot, and ancient versions
-- **Fabric** — lists the available Loaders for the selected version
-- **Forge** — modern 1.13+ and legacy 1.7.10–1.12.2
-- **NeoForge** — 1.20.2 and above
+- **Installation & launch** — Vanilla, Fabric, Forge (modern 1.13+ and legacy 1.7.10–1.12.2) and NeoForge (1.20.2+)
+- **Accounts** — Microsoft login (device code flow), offline accounts, LittleSkin and custom Yggdrasil servers
+- **Mods** — search and install from CurseForge or Modrinth, plus mod management; supports dependency and conflict resolution
+- **Configuration** — global or per-version Java path (auto-detected or picked manually), memory, and JVM arguments
+- **Version maintenance** — `check & complete` repairs missing files; rename, delete
 
-TMCL can load, manage, and download mods, resolving and downloading their dependencies, but does not handle shaders, resource packs, modpacks, or automatic OptiFine installation.
+#### Not Implemented
 
-#### Other Features
-
-- **Accounts**: Microsoft login (device code flow), offline accounts, LittleSkin and custom Yggdrasil servers (authlib-injector is injected automatically)
-- **Mod sources**: CurseForge or Modrinth, with keyword search, filtering by game version / mod loader, enable/disable, and delete
-- **Launch configuration**: global or per-version Java path, memory, and JVM arguments; optional per-version saves/mods directories
-- **Download source**: official or BMCLAPI mirror
+- **Modpacks** — CurseForge / Modrinth modpack import and installation are not supported
+- **Shader packs and resource packs** — browsing, downloading and management are not supported
+- **OptiFine** — no automatic installation
+- **Quilt** — the installer does not support it yet (only available as a mod-filter option)
+- **Localization** — the interface is English-only
+- **Download progress** — installation and mod downloads show text logs only, without a single-line progress bar
+- **File checksums** — downloaded files are checked for existence and ZIP magic only, not against expected SHA1 hashes
 
 ## Installation
 
@@ -36,7 +38,7 @@ TMCL can load, manage, and download mods, resolving and downloading their depend
 Build dependencies:
 
 - **GCC** (C compiler)
-- **ncursesw** — terminal UI library
+- **ncursesw** — TUI library
 - **cJSON** — JSON parsing library
 - **pthread** — multi-threading
 
@@ -44,7 +46,7 @@ Runtime requirements:
 
 - **curl** — every HTTP request goes through it
 - **unzip** — extracts Forge / NeoForge installers
-- **Java** — not required by TMCL itself, but needed to run the game; the version depends on the game version, so install it yourself (it can also be set manually on the Config page)
+- **Java** — not required by TMCL itself, but needed to run the game; install it yourself (it can also be set manually on the Config page)
 
 Debian / Ubuntu:
 

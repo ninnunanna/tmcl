@@ -1593,10 +1593,20 @@ done:
 // 版本页面主函数
 void version_page(int ch, int *middlep, VersionState *state,
                   ConfigState *ConfigState) {
-  clear();
   int row = 0, col = 0;
   getmaxyx(stdscr, row, col);
   (void)col; // row 用于可显示行数计算，col 未使用
+
+  // 新建版本要先拉 manifest（最长 60s）：在上一帧上直接打一行 loading 给反馈，
+  // 不 clear，版本列表原样留着；install_page 自己会清屏重画安装页
+  if (ch == 'n') {
+    mvprintw(row - 2, 4, "loading ...");
+    refresh();
+    new_version(state, ConfigState);
+    *middlep = 4;
+  }
+
+  clear();
 
   // 处理版本选择导航
   switch (ch) {
@@ -1635,9 +1645,7 @@ void version_page(int ch, int *middlep, VersionState *state,
     version_config_page(state, state->selected_version, ConfigState);
     *middlep = 3;
     break;
-  case 'n': // new — 直接执行并将光标移到 new
-    new_version(state, ConfigState);
-    *middlep = 4;
+  case 'n': // new — 已在上面的 loading 分支里执行
     break;
   case 'h': // 在操作间向左移动
   case KEY_LEFT:
