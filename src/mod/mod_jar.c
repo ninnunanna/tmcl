@@ -1,5 +1,6 @@
 #include "mod_jar.h"
 
+#include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -29,34 +30,50 @@ static const char *json_str(cJSON *obj, const char *key) {
 }
 
 // 用 fork/exec unzip -p 把 jar 内 candidate 解到临时文件。
-// 临时文件路径在 fork 前由父进程生成，父子共用；成功返回 true，
-// 失败时调用方负责 remove()。
+// 临时文件路径在 fork 前由父进程生成，父子共用；O_EXCL 防止符号链接抢占。
+// stdin/stderr 都指向 /dev/null，避免 unzip 交互提示阻塞 TUI。
+// 失败时清理临时文件并返回 false。
 static bool unzip_to_temp(const char *jar_path, const char *candidate,
                           const char *tmp) {
   remove(tmp);
   pid_t pid = fork();
   if (pid == 0) {
-    // 子进程：stdout 指向临时文件，stderr 丢弃
-    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0600);
-    if (fd < 0)
+    // 子进程：stdout 指向临时文件；O_EXCL 保证不会跟着别人放好的符号链接走
+    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_EXCL,
+                  0600);
+    if (fd < 0 || dup2(fd, STDOUT_FILENO) < 0)
       _exit(1);
-    dup2(fd, STDOUT_FILENO);
-    close(fd);
-    int devnull = open("/dev/null", O_WRONLY);
-    if (devnull >= 0) {
-      dup2(devnull, STDERR_FILENO);
+    if (fd != STDOUT_FILENO)
+      close(fd);
+    // stdin/stderr 丢弃：unzip 需要密码时读到 EOF 直接失败而不是阻塞
+    int devnull = open("/dev/null", O_RDWR);
+    if (devnull < 0)
+      _exit(1);
+    if (dup2(devnull, STDIN_FILENO) < 0 ||
+        dup2(devnull, STDERR_FILENO) < 0)
+      _exit(1);
+    if (devnull > STDERR_FILENO)
       close(devnull);
-    }
     execlp("unzip", "unzip", "-p", jar_path, candidate, (char *)NULL);
     _exit(1);
   }
   if (pid < 0)
     return false;
   int status = 0;
-  waitpid(pid, &status, 0);
-  if (!WIFEXITED(status) || WEXITSTATUS(status) != 0)
+  pid_t waited;
+  do {
+    waited = waitpid(pid, &status, 0);
+  } while (waited == -1 && errno == EINTR);
+  // 被信号打断且重试后仍失败、或子进程非 0 退出：都视为该候选失败
+  if (waited != pid || !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+    remove(tmp);
     return false;
-  return access(tmp, F_OK) == 0;
+  }
+  if (access(tmp, F_OK) != 0) {
+    remove(tmp);
+    return false;
+  }
+  return true;
 }
 
 // ==================== 候选解析 ====================
