@@ -6,7 +6,7 @@
 
 ```c
 typedef struct {
-  char username[32];       // 游戏内显示名称
+  char username[64];       // 游戏内显示名称（UTF-8，最多 16 个字符）
   char uuid[64];           // Minecraft UUID (xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx)
   char type[16];           // offline / microsoft / littleskin / third_party
   char access_token[2048]; // OAuth2 / Yggdrasil access token（MC JWT 实测 1078 字节）
@@ -86,6 +86,19 @@ Yggdrasil 刷新成功后把新的 `access_token` 与 `client_token` 都写回 `
 - Namespace: DNS (`6ba7b810-9dad-11d1-80b4-00c04fd430c8`)
 - Name: `OfflinePlayer:<username>`
 - 算法: MD5 → UUID 格式化
+
+## 离线用户名规则
+
+- 长度：最多 16 个字符（不是字节）；`username[64]` 够放 16 个 3 字节汉字
+- 字符集：ASCII 只允许 `[A-Za-z0-9_-]`，其余必须是合法 UTF-8（中文等可显示字符）。
+  拒绝超长编码、UTF-16 代理区、C1 控制符等非法序列
+- 不含 `'` 和 `\`：`offline_uuid()` 用 `popen("echo -n 'OfflinePlayer:%s' | md5sum")`
+  拼命令，白名单保证不会破坏引号
+- 需要 UTF-8 locale：JVM 按 locale 解码 argv，非 UTF-8 环境下中文名到游戏里会变成
+  乱码、离线 UUID 与服务器算出的对不上，因此直接拒绝并提示 `LANG=zh_CN.UTF-8`
+- 输入不用 `getnstr`：它按字节截断，会在半个 UTF-8 字符上切断、退格也只能删一个字节；
+  `read_username()` 用 `getch()` 逐字节收，退格删整个字符，只显示完整的字符
+- 失败一定有提示（太长 / 非法字符 / 非法 UTF-8 / locale 非 UTF-8），不再静默返回
 
 ## 账户类型
 

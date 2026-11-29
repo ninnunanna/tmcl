@@ -6,7 +6,7 @@
 
 // 账户信息结构
 typedef struct {
-  char username[32];        // 游戏内显示名称
+  char username[64];        // 游戏内显示名称（UTF-8，最多 16 个字符）
   char uuid[64];            // Minecraft UUID（带连字符）
   char type[16];            // offline / mojang / microsoft / third_party
   char access_token[2048];  // OAuth2 / Yggdrasil access token（MC JWT 实测 1078 字节）

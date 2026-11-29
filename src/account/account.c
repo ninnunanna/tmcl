@@ -4,10 +4,12 @@
 #include "common/http.h"
 #include "common/json.h"
 #include <cjson/cJSON.h>
+#include <langinfo.h>
 #include <ncurses.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -1149,6 +1151,165 @@ void account_cleanup(AccountState *state) {
   state->account_count = 0;
 }
 
+// ======================== 离线用户名输入与校验 ========================
+// Minecraft 的用户名上限是 16 个字符，离线模式允许非 ASCII（中文可用）。
+// 用户名按字符而不是字节算，UTF-8 最多 4 字节/字符，username[64] 容得下
+// 16 个 CJK 字符（48 字节）。
+
+// UTF-8 首字节对应的完整长度；0 = 非法首字节（含孤立续字节）
+static int utf8_seq_len(unsigned char b) {
+  if (b < 0x80)
+    return 1;
+  if (b >= 0xC2 && b <= 0xDF)
+    return 2;
+  if (b >= 0xE0 && b <= 0xEF)
+    return 3;
+  if (b >= 0xF0 && b <= 0xF4)
+    return 4;
+  return 0;
+}
+
+// 读一行用户名，自己按字节收而不用 getnstr：getnstr 按字节截断，中文会在
+// 上限处被切成半个字符，退格也只删一个字节。这里按 UTF-8 字符收，退格删
+// 整个字符，超过 16 个字符或缓冲区容量的按键直接忽略。
+// 返回 1 = 有内容，0 = 取消（Esc / Ctrl-C / 直接回车）。
+static int read_username(int row, int col, char *out, size_t cap) {
+  size_t len = 0;       // 已收字节数
+  size_t cur_start = 0; // 当前字符的起始下标（输入到一半时回退用）
+  int need = 0;         // 当前字符还差几个续字节
+  int chars = 0;        // 已收字符数（含正在输入的那个）
+
+  out[0] = '\0';
+  for (;;) {
+    // 只画到最后一个完整字符：半个 UTF-8 序列交给 ncurses 会按裸字节输出
+    size_t show = need > 0 ? cur_start : len;
+    move(row, col);
+    clrtoeol();
+    if (show > 0)
+      addnstr(out, (int)show);
+
+    int c = getch();
+    if (c == '\n' || c == '\r' || c == KEY_ENTER) {
+      if (need > 0)
+        len = cur_start; // 丢掉没输完的半个字符
+      out[len] = '\0';
+      break;
+    }
+    if (c == 27 || c == 3) { // Esc / Ctrl-C
+      out[0] = '\0';
+      return 0;
+    }
+    if (c == KEY_BACKSPACE || c == 127 || c == 8) {
+      if (need > 0) {
+        // 正在输入的半个字符：整段退回
+        len = cur_start;
+        need = 0;
+        chars--;
+      } else if (len > 0) {
+        // 退掉最后一个完整字符：先退续字节，再退首字节
+        do {
+          len--;
+        } while (len > 0 && ((unsigned char)out[len] & 0xC0) == 0x80);
+        chars--;
+      }
+      out[len] = '\0';
+      continue;
+    }
+    if (c < 0 || c > 255)
+      continue; // 功能键
+
+    unsigned char b = (unsigned char)c;
+    if (need > 0) {
+      if ((b & 0xC0) != 0x80) {
+        // 续字节缺失：丢掉这个半截字符，把当前字节当新字符重新处理
+        len = cur_start;
+        chars--;
+        need = 0;
+      } else {
+        out[len++] = (char)c;
+        out[len] = '\0';
+        need--;
+        continue;
+      }
+    }
+    if (b < 32)
+      continue; // ASCII 控制字符
+    int n = utf8_seq_len(b);
+    if (n == 0)
+      continue; // 非法首字节
+    if (chars >= 16 || len + (size_t)n >= cap)
+      continue; // 超限
+    cur_start = len;
+    out[len++] = (char)c;
+    out[len] = '\0';
+    need = n - 1;
+    chars++;
+  }
+  return len > 0;
+}
+
+typedef enum {
+  NAME_OK = 0,
+  NAME_BAD_CHAR, // ASCII 只允许字母 / 数字 / _ / -
+  NAME_BAD_UTF8, // 非 ASCII 必须是合法的 UTF-8 编码
+  NAME_TOO_LONG, // 超过 16 个字符
+  NAME_TOO_LONG_BYTES,
+  NAME_BAD_LOCALE, // 非 UTF-8 locale，中文名传到 Java 会变乱码
+} NameCheck;
+
+// 校验并规范化离线用户名：ASCII 白名单 + 合法 UTF-8（中文等）。
+// 校验同时保证名字里没有 ' 与 \，拼进 offline_uuid() 的单引号命令是安全的。
+static NameCheck check_offline_name(const char *in, char *out, size_t cap) {
+  const unsigned char *p = (const unsigned char *)in;
+  size_t o = 0;
+  int chars = 0;
+  // JVM 按 locale 解码 argv：非 UTF-8 locale 下 --username 里的中文会变成乱码，
+  // 服务器算出的离线 UUID 也就对不上，所以这里直接拒绝。
+  int utf8_locale = strcasecmp(nl_langinfo(CODESET), "UTF-8") == 0 ||
+                    strcasecmp(nl_langinfo(CODESET), "UTF8") == 0;
+
+  out[0] = '\0';
+  while (*p) {
+    int n;
+    if (*p < 0x80) {
+      unsigned char b = *p;
+      if (!((b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') ||
+            (b >= '0' && b <= '9') || b == '_' || b == '-'))
+        return NAME_BAD_CHAR;
+      n = 1;
+    } else {
+      n = utf8_seq_len(*p);
+      if (n < 2)
+        return NAME_BAD_UTF8;
+      if (!utf8_locale)
+        return NAME_BAD_LOCALE;
+      for (int i = 1; i < n; i++)
+        if ((p[i] & 0xC0) != 0x80)
+          return NAME_BAD_UTF8;
+      // 拒绝过长编码、UTF-16 代理区与 C1 控制字符
+      if (n == 2 && *p == 0xC2 && p[1] < 0xA0)
+        return NAME_BAD_UTF8;
+      if (n == 3 && *p == 0xE0 && p[1] < 0xA0)
+        return NAME_BAD_UTF8;
+      if (n == 3 && *p == 0xED && p[1] > 0x9F)
+        return NAME_BAD_UTF8;
+      if (n == 4 && *p == 0xF0 && p[1] < 0x90)
+        return NAME_BAD_UTF8;
+      if (n == 4 && *p == 0xF4 && p[1] > 0x8F)
+        return NAME_BAD_UTF8;
+    }
+    if (o + (size_t)n >= cap)
+      return NAME_TOO_LONG_BYTES;
+    memcpy(out + o, p, (size_t)n);
+    o += (size_t)n;
+    p += n;
+    if (++chars > 16)
+      return NAME_TOO_LONG;
+  }
+  out[o] = '\0';
+  return chars == 0 ? NAME_BAD_CHAR : NAME_OK;
+}
+
 // ======================== 新建账户弹窗 ========================
 static void new_account_popup(AccountState *state) {
   // ---- Step 0: 检查是否已有 Microsoft 账户 ----
@@ -1236,34 +1397,39 @@ static void new_account_popup(AccountState *state) {
       no_microsoft();
       return;
     }
-    echo();
     curs_set(1);
     clear();
     mvprintw(3, 4, "New offline account");
-    mvprintw(5, 4, "Enter username (letters, digits, _, -):");
-    mvprintw(7, 4, "> ");
+    mvprintw(5, 4, "Enter username (max 16 characters):");
+    mvprintw(6, 4, "letters, digits, '_', '-' and Chinese are allowed");
+    mvprintw(8, 4, "> ");
 
-    char input[32] = {0};
-    getnstr(input, sizeof(input) - 1);
+    char input[64] = {0};
+    int got = read_username(8, 6, input, sizeof(input));
 
-    // 过滤非法字符
-    char clean[32] = {0};
-    int j = 0;
-    for (int i = 0; input[i] && j < (int)sizeof(clean) - 1; i++) {
-      char c = input[i];
-      if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-          (c >= '0' && c <= '9') || c == '_' || c == '-') {
-        clean[j++] = c;
-      }
-    }
-    clean[j] = '\0';
-
-    noecho();
     curs_set(0);
     clear();
 
-    if (clean[0] == '\0')
+    if (!got)
+      return; // 回车 / Esc 取消
+
+    char clean[64] = {0};
+    NameCheck nc = check_offline_name(input, clean, sizeof(clean));
+    if (nc != NAME_OK) {
+      const char *msg;
+      if (nc == NAME_TOO_LONG || nc == NAME_TOO_LONG_BYTES)
+        msg = "Username is too long (max 16 characters).";
+      else if (nc == NAME_BAD_LOCALE)
+        msg = "Chinese usernames need a UTF-8 locale (e.g. LANG=zh_CN.UTF-8).";
+      else
+        msg = "Invalid username: only letters, digits, '_', '-' and "
+              "Chinese characters are allowed.";
+      mvprintw(5, 4, "%s", msg);
+      mvprintw(7, 4, "Press any key to return...");
+      getch();
+      clear();
       return;
+    }
 
     // 检查重名
     for (int i = 0; i < state->account_count; i++) {

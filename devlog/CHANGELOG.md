@@ -1,5 +1,38 @@
 # TMCL 开发日志
 
+## 2026-11-29 — fix: 离线账户支持中文用户名并给出失败提示
+
+### 背景
+Account 页新建离线用户时，输入中文用户名既建不成账户也没有任何提示。原因是旧实现
+按字节白名单过滤（只留 `[A-Za-z0-9_-]`），UTF-8 中文被全部丢掉，清洗结果为空串后
+函数直接静默返回。
+
+### 变更
+- ✅ `src/account/account.h`：`AccountInfo.username[32]` → `username[64]`，最多 16 个
+  UTF-8 字符（一个汉字 3 字节）。
+- ✅ `src/account/account.c` 新增 `read_username()`：`getnstr` 按字节截断（会切在半个
+  汉字上，退格也只能删一个字节），改为 `getch()` 逐字节收 + UTF-8 状态机；退格删整个
+  字符，超出 16 字符的按键忽略，绘制时只显示到最后一个完整字符。
+- ✅ 新增 `check_offline_name()`：ASCII 只允许 `[A-Za-z0-9_-]`，非 ASCII 必须是合法
+  UTF-8（拒绝超长编码、代理区、越界序列、C1 控制符），同时限制 16 字符与目标缓冲容量；
+  校验保证名字里没有 `'` 与 `\`，`offline_uuid()` 的 `popen` 拼命令仍然安全。
+- ✅ 非 UTF-8 locale 下直接拒绝中文名并提示 `LANG=zh_CN.UTF-8`：JVM 按 locale 解码
+  argv，否则游戏内名字会是乱码、服务器算出的离线 UUID 也会对不上。
+- ✅ 失败按原因提示（太长 / 非法字符 / 非法 UTF-8 / locale 非 UTF-8），`Press any key
+  to return` 后回列表；空输入或 Esc 取消才静默返回。
+- ✅ `docs/specs/account-system.md` 补「离线用户名规则」并更新结构体尺寸。
+
+### 验证
+- `make clean && make` 0 warning
+- pty 实跑（临时 HOME、预置一个 Microsoft 账户过 `has_microsoft` 门槛）：
+  - 「中文名」建号成功，`accounts.json` 写入 `username: 中文名`，UUID
+    `c956aba7-f975-3d37-a1ff-6c29d1a611c1` 与 `printf 'OfflinePlayer:中文名' | md5sum`
+    按 v3/variant 改写一致；
+  - 「ab cd」显示 Invalid username 提示，不写账户；
+  - 「中文」+退格 → 「中」（UUID `90070db0-9529-345b-9547-07b561d7b306`）；
+    「中」+退格 → 空，取消不写账户；
+  - 16 个汉字接受，第 17 个被忽略；账户列表 `offline    中文名` 显示正常。
+
 ## 2026-11-28 — fix: BMCLAPI 下载不再回退官方源
 
 ### 背景

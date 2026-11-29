@@ -1,5 +1,20 @@
 # TODO — 开发待办
 
+## 离线账户支持中文用户名（2026-11-29，已实施）
+
+背景：Account 页新建离线用户时，中文用户名被按字节白名单过滤成空串，函数直接
+`return`，用户既建不了账户也看不到任何提示。
+
+- [x] `src/account/account.h`：`username[32]` → `username[64]`（最多 16 个 UTF-8 字符）
+- [x] `src/account/account.c`：`read_username()` 用 `getch()` 逐字节收（`getnstr` 按字节
+      截断会切在半个字符上，退格也只删一个字节），退格删整个 UTF-8 字符，只显示完整字符
+- [x] `src/account/account.c`：`check_offline_name()` 校验 ASCII 白名单 + 合法 UTF-8
+      （超长编码 / 代理区 / 越界）、16 字符上限、UTF-8 locale（JVM 按 locale 解码 argv）
+- [x] 失败按原因提示：太长 / 非法字符 / 非法编码 / 非 UTF-8 locale；空输入才静默取消
+- [x] 验证：`make clean && make` 0 warning；pty 实跑中文名 / 空格名 / 退格 / 16 字符上限，
+      UUID 与 `OfflinePlayer:<name>` 的 md5 一致
+- [x] `docs/specs/account-system.md` 记用户名规则；`devlog/CHANGELOG.md` 记录
+
 ## 模组依赖处理审查修订（2026-11-28，用户五条意见，已实施）
 
 设计：`superpowers/specs/2026-11-28-mod-deps-review-fixes-design.md`（用户批准）；
