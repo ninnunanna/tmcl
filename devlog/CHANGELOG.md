@@ -1,5 +1,26 @@
 # TMCL 开发日志
 
+## 2026-11-29 — fix: 删除模组前二次确认
+
+### 背景
+模组管理页按 `d` 会立即 `remove()` 文件，误触就直接丢模组，没有任何确认。
+
+### 变更
+- ✅ `src/mod/mod.c`：新增 `confirm_delete_mod()`——清屏显示 `Delete mod:`、待删文件名
+  （禁用模组标 `(disabled)`）与 `Are you sure? [y/N]`；只有 `y`/`Y` 才执行删除，
+  其它键（含 Enter、Esc、`q`）一律视为取消。
+- ✅ 取消时清屏返回列表，文件不动；删除后沿用原有数组前移与选中项收尾逻辑，
+  最后一条被删时列表显示 `(no mods installed)`。
+- ✅ 文件名按终端宽度用 `%.*s` 截断，避免长文件名把弹窗布局顶乱。
+- ✅ `AGENTS.md` 页面按键表与「模组」机制说明同步为「弹窗二次确认」。
+
+### 验证
+- `make clean && make` 0 warning
+- pty 实跑（临时 HOME，`versions/TestMod/mods/` 下放 `foo.jar` 与 `bar.jar.disabled`）：
+  - `d` → 弹窗显示 `bar.jar (disabled)`；`n` 取消，两个文件都还在；
+  - `d` → `y` 删掉禁用模组，列表刷新为 `* foo.jar`；
+  - 再 `d` → 弹窗显示 `foo.jar`，`y` 后列表显示 `(no mods installed)`。
+
 ## 2026-11-29 — fix: 离线账户支持中文用户名并给出失败提示
 
 ### 背景

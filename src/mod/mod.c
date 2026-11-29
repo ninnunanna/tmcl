@@ -161,6 +161,20 @@ static void render_mod_list(ModState *state, int row, int col) {
   }
 }
 
+// ---- 删除确认弹窗：显示待删文件，只有 y/Y 才继续 ----
+static int confirm_delete_mod(ModState *state, int idx, int col) {
+  char line[512];
+  snprintf(line, sizeof(line), "  %s%s", state->files[idx],
+           state->disabled[idx] ? " (disabled)" : "");
+  clear();
+  mvprintw(3, 4, "Delete mod:");
+  mvprintw(5, 4, "%.*s", col > 8 ? col - 8 : col, line);
+  mvprintw(7, 4, "Are you sure? [y/N]");
+  refresh();
+  int c = getch();
+  return c == 'y' || c == 'Y';
+}
+
 // ---- 主页面循环 ----
 void mod_page(ModState *state, VersionState *VersionState,
               ConfigState *ConfigState) {
@@ -237,24 +251,27 @@ void mod_page(ModState *state, VersionState *VersionState,
     // --- Delete: 删除文件 ---
     if (action == 2 && state->count > 0) {
       int idx = state->selected;
-      char filepath[1040]; // mods_dir(1023) + "/" + ".disabled"(9) + NUL = 1034
-      // 尝试删除 .jar 或 .jar.disabled
-      snprintf(filepath, sizeof(filepath), "%s/%s", state->mods_dir,
-               state->files[idx]);
-      if (remove(filepath) != 0) {
-        snprintf(filepath, sizeof(filepath), "%s/%s.disabled", state->mods_dir,
+      if (confirm_delete_mod(state, idx, col)) {
+        char filepath[1040]; // mods_dir(1023) + "/" + ".disabled"(9) + NUL = 1034
+        // 尝试删除 .jar 或 .jar.disabled
+        snprintf(filepath, sizeof(filepath), "%s/%s", state->mods_dir,
                  state->files[idx]);
-        remove(filepath);
-      }
+        if (remove(filepath) != 0) {
+          snprintf(filepath, sizeof(filepath), "%s/%s.disabled", state->mods_dir,
+                   state->files[idx]);
+          remove(filepath);
+        }
 
-      free(state->files[idx]);
-      for (int i = idx; i < state->count - 1; i++) {
-        state->files[i] = state->files[i + 1];
-        state->disabled[i] = state->disabled[i + 1];
+        free(state->files[idx]);
+        for (int i = idx; i < state->count - 1; i++) {
+          state->files[i] = state->files[i + 1];
+          state->disabled[i] = state->disabled[i + 1];
+        }
+        state->count--;
+        if (state->selected >= state->count && state->count > 0)
+          state->selected = state->count - 1;
       }
-      state->count--;
-      if (state->selected >= state->count && state->count > 0)
-        state->selected = state->count - 1;
+      clear(); // 取消也清掉弹窗，主循环会重绘列表
     }
 
     if (c == 'q')

@@ -1,5 +1,16 @@
 # TODO — 开发待办
 
+## 模组删除二次确认（2026-11-29，已实施）
+
+背景：模组页按 `d` 直接 `remove()`，误触就丢模组。
+
+- [x] `src/mod/mod.c`：新增 `confirm_delete_mod()`，清屏显示 `Delete mod:` + 文件名
+      （禁用态标 `(disabled)`）+ `Are you sure? [y/N]`，只有 `y`/`Y` 继续
+- [x] 取消路径清屏后由主循环重绘列表，不删文件
+- [x] 验证：`make clean && make` 0 warning；pty 实跑 `d`→`n` 取消（文件仍在）、
+      `d`→`y` 删除启用/禁用模组，列表与「(no mods installed)」正确刷新
+- [x] `AGENTS.md` 页面表与模组机制、`devlog/CHANGELOG.md` 记录
+
 ## 离线账户支持中文用户名（2026-11-29，已实施）
 
 背景：Account 页新建离线用户时，中文用户名被按字节白名单过滤成空串，函数直接

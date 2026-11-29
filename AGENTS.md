@@ -82,7 +82,7 @@ build/                  # .o 产物，目录结构与 src/ 对应
 | Version 配置·Java 选择器 | `j`/`k` 或方向键移动，Enter 选中，`q` 取消；无底部操作栏 | 无 |
 | Config·java_path 子页 | `j`/`k` 移动，`h`/`l` 移底部操作光标，`c`/`n`/`d` 或 Enter 执行，`q` 返回 | `[c]hoose [n]ew [d]elete` |
 | 安装页 | `j`/`k` 选行，Enter 编辑或执行，`q` 取消 | `[ start installation ]` |
-| Mod | `a` 启用/禁用，`n` 进搜索页，`d` 删除，`j`/`k` 移动 | `[a]ble [n]ew [d]elete` |
+| Mod | `a` 启用/禁用，`n` 进搜索页，`d` 删除（弹窗二次确认），`j`/`k` 移动 | `[a]ble [n]ew [d]elete` |
 | Mod 搜索（new_mod） | `i` 安装，`v` 版本筛选，`m` 加载器筛选，`s` 换源，`/` 搜索，Enter 选中 | `[i]nstall [v]ersion [m]odlader [s]ource [/]search` |
 | Mod 版本（mod_version_page） | `i` 安装，`v` 版本筛选，`m` 加载器筛选，`a` 安装名 | `[i]nstall [v]ersion [m]odlader [a]s` |
 | Account | `c` 选为当前，`n` 新建，`d` 删除，`s` 离线皮肤，`j`/`k` 移动 | `[c]hoose [n]ew [d]elete [s]kin` |
@@ -154,7 +154,7 @@ SIGINT 取消靠全局 `g_cancel`，每 100 ms 轮询，kill 当前 curl/子进�
 
 ### 模组
 
-- `mod.c`：扫 `<mods_dir>/*.jar` 与 `*.jar.disabled`；启用/禁用 = rename 加/去 `.disabled`；删除 = `remove()`。`mods_dir` 由 `isolate` 决定。
+- `mod.c`：扫 `<mods_dir>/*.jar` 与 `*.jar.disabled`；启用/禁用 = rename 加/去 `.disabled`；删除 = 清屏弹窗确认（`Delete mod:` + 文件名 / `[y/N]`，非 `y`/`Y` 一律取消）后 `remove()`。`mods_dir` 由 `isolate` 决定。
 - `new_mod.c` / `mod_version_page.c`：通过 `src/common/http.h` 把 API 响应下载到 `/tmp`，再用 `json_read_file()` 解析后交 `mod_api.c` 的 `mod_api_parse_search/detail/versions`（该文件是纯解析层，不联网）。CurseForge 要 API key（内嵌在 `mod_api.h`）。
 - 下载完成后写进 mods 目录，返回 mod 页会重新扫描。
 
