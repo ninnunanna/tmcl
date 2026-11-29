@@ -420,11 +420,13 @@ void mod_page(ModState *state, VersionState *VersionState,
         state->entries[idx].disabled = !state->entries[idx].disabled;
     }
 
-    // --- New: 占位 ---
+    // --- New: 进入搜索页，返回后重扫 ---
     if (action == 1) {
       NewModState NewModState = {0};
       new_mod_init(&NewModState, state, ConfigState->items[5].value);
       new_mod_page(&NewModState, ConfigState);
+      // 重扫前先释放旧 entries（mod_init 会 memset 整个 state）
+      mod_cleanup(state);
       mod_init(state, VersionState);
     }
 
@@ -433,21 +435,43 @@ void mod_page(ModState *state, VersionState *VersionState,
       int idx = state->selected;
       if (confirm_delete_mod(state, idx, col)) {
         char filepath[1300];
-        // 尝试删除 .jar 或 .jar.disabled
+        // 先试启用名，再试禁用名；只有真的删掉才压缩列表
         snprintf(filepath, sizeof(filepath), "%s/%s", state->mods_dir,
                  state->entries[idx].file);
-        if (remove(filepath) != 0) {
-          snprintf(filepath, sizeof(filepath), "%s/%s.disabled", state->mods_dir,
-                   state->entries[idx].file);
-          remove(filepath);
+        int removed = remove(filepath) == 0;
+        if (!removed) {
+          snprintf(filepath, sizeof(filepath), "%s/%s.disabled",
+                   state->mods_dir, state->entries[idx].file);
+          removed = remove(filepath) == 0;
         }
 
-        if (idx < state->count - 1)
-          memmove(&state->entries[idx], &state->entries[idx + 1],
-                  (size_t)(state->count - idx - 1) * sizeof(ModEntry));
-        state->count--;
-        if (state->selected >= state->count && state->count > 0)
-          state->selected = state->count - 1;
+        if (removed) {
+          if (idx < state->count - 1)
+            memmove(&state->entries[idx], &state->entries[idx + 1],
+                    (size_t)(state->count - idx - 1) * sizeof(ModEntry));
+          state->count--;
+
+          // 删除后夹紧选中项与滚动位置（max_display 与 render 一致）
+          if (state->count == 0) {
+            state->selected = 0;
+            state->scroll = 0;
+          } else {
+            if (state->selected < 0)
+              state->selected = 0;
+            if (state->selected >= state->count)
+              state->selected = state->count - 1;
+            int max_display = (row - 4) / 2;
+            if (max_display < 1)
+              max_display = 1;
+            int max_scroll = state->count - max_display;
+            if (max_scroll < 0)
+              max_scroll = 0;
+            if (state->scroll > max_scroll)
+              state->scroll = max_scroll;
+            if (state->scroll < 0)
+              state->scroll = 0;
+          }
+        }
       }
       clear(); // 取消也清掉弹窗，主循环会重绘列表
     }
