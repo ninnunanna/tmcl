@@ -1,5 +1,17 @@
 # TODO — 开发待办
 
+## 模组列表显示 jar 内元数据（2026-11-29，计划已定，待实施）
+
+设计：`superpowers/specs/2026-11-29-mod-list-metadata-design.md`（已批准）；
+实施计划：`superpowers/plans/2026-11-29-mod-list-metadata.md`。分支 `feat/mod-list-metadata`。
+
+- [ ] `src/mod/mod_jar.{h,c}`：5 种元数据 + MANIFEST 回退
+- [ ] `src/mod/mod.h`：`ModEntry` + `ModState.entries`
+- [ ] `src/mod/mod.c`：`mod_init` / 两行绘制 / 启用禁用删除 / 重扫 cleanup
+- [ ] `src/mod/mod_deps.c`：`jar_mod_id()` 薄封装
+- [ ] `AGENTS.md` / `CHANGELOG.md` / 设计文档状态
+- [ ] 验证：`make clean && make` 0 warning；harness；页面手测
+
 ## 模组删除二次确认（2026-11-29，已实施）
 
 背景：模组页按 `d` 直接 `remove()`，误触就丢模组。
