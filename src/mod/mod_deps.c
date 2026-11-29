@@ -3,14 +3,13 @@
 #include "common/http.h"
 #include "common/json.h"
 #include "common/log.h"
+#include "mod_jar.h"
 #include <ctype.h>
 #include <dirent.h>
-#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
-#include <sys/wait.h>
 #include <unistd.h>
 
 // ==================== 模块内状态 ====================
@@ -202,112 +201,13 @@ bool fetch_project_name(const char *project_id, int source,
 }
 
 // ==================== jar 内 mod id 提取 ====================
-// cJSON 对象取字符串字段（本地 helper，mod_api 的 json_str 是 static）
-static const char *mjd_str(cJSON *obj, const char *key) {
-  cJSON *v = obj ? cJSON_GetObjectItem(obj, key) : NULL;
-  return (v && cJSON_IsString(v)) ? v->valuestring : NULL;
-}
-
-// 解析 unzip 解出的元数据文件：JSON 类走 cjson，TOML 类按行找 modId
-static bool parse_mod_id(const char *path, char *out, size_t out_size) {
-  cJSON *root = json_read_file(path);
-  if (root) {
-    // fabric: 根 "id"；quilt: "quilt_loader"."id"；mcmod.info: 数组首元素 "modid"
-    const char *id = mjd_str(root, "id");
-    if (!id || !id[0]) {
-      cJSON *ql = cJSON_GetObjectItem(root, "quilt_loader");
-      id = mjd_str(ql, "id");
-    }
-    if (!id || !id[0]) {
-      cJSON *arr0 =
-          cJSON_IsArray(root) ? cJSON_GetArrayItem(root, 0) : NULL;
-      id = mjd_str(arr0, "modid");
-    }
-    bool ok = id && id[0];
-    if (ok)
-      snprintf(out, out_size, "%s", id);
-    cJSON_Delete(root);
-    return ok;
-  }
-  // TOML：逐行找首个 "modId"（允许前后空格与引号）
-  FILE *f = fopen(path, "r");
-  if (!f)
-    return false;
-  char line[512];
-  bool ok = false;
-  while (fgets(line, sizeof(line), f)) {
-    char *p = line;
-    while (*p == ' ' || *p == '\t')
-      p++;
-    if (strncmp(p, "modId", 5) != 0)
-      continue;
-    p += 5;
-    while (*p == ' ' || *p == '\t')
-      p++;
-    if (*p != '=')
-      continue;
-    p++;
-    while (*p == ' ' || *p == '\t')
-      p++;
-    size_t n = 0;
-    if (*p == '"' || *p == '\'') {
-      char q = *p++;
-      while (*p && *p != q && n + 1 < out_size)
-        out[n++] = *p++;
-    } else {
-      while (*p && *p != ' ' && *p != '\t' && *p != '\r' && *p != '\n' &&
-             *p != '#' && n + 1 < out_size)
-        out[n++] = *p++;
-    }
-    out[n] = '\0';
-    ok = n > 0;
-    break;
-  }
-  fclose(f);
-  return ok;
-}
-
-// 依次试 5 种元数据候选，命中即停；全失败返回 false
+// 统一走 mod_jar_read；语义与旧实现一致：解析不到非空 id 即失败
 bool jar_mod_id(const char *jar_path, char *out, size_t out_size) {
-  static const char *candidates[] = {"fabric.mod.json",
-                                     "quilt.mod.json",
-                                     "META-INF/neoforge.mods.toml",
-                                     "META-INF/mods.toml",
-                                     "mcmod.info"};
-  for (size_t c = 0; c < sizeof(candidates) / sizeof(candidates[0]); c++) {
-    char tmp[96];
-    snprintf(tmp, sizeof(tmp), "/tmp/tmcl_modid_%d.json", (int)getpid());
-    remove(tmp);
-    pid_t pid = fork();
-    if (pid == 0) {
-      // 子进程：unzip -p <jar> <candidate> 输出重定向到临时文件
-      int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0600);
-      if (fd < 0)
-        _exit(1);
-      dup2(fd, STDOUT_FILENO);
-      close(fd);
-      int devnull = open("/dev/null", O_WRONLY);
-      if (devnull >= 0) {
-        dup2(devnull, STDERR_FILENO);
-        close(devnull);
-      }
-      execlp("unzip", "unzip", "-p", jar_path, candidates[c], (char *)NULL);
-      _exit(1);
-    }
-    if (pid < 0)
-      continue;
-    int status = 0;
-    waitpid(pid, &status, 0);
-    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0)
-      continue; // jar 打不开或该候选不存在
-    if (access(tmp, F_OK) != 0)
-      continue;
-    if (parse_mod_id(tmp, out, out_size)) {
-      remove(tmp);
-      return true;
-    }
-  }
-  return false;
+  ModMeta meta;
+  if (!mod_jar_read(jar_path, &meta) || !meta.id[0])
+    return false;
+  snprintf(out, out_size, "%s", meta.id);
+  return true;
 }
 
 // ==================== 已装集合 ====================
