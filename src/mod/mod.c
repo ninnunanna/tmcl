@@ -237,8 +237,8 @@ static void render_mod_list(ModState *state, int row, int col) {
       if (sel)
         attroff(A_REVERSE);
 
-      // 名字：禁用时先画 *，名字从 name_x+1 开始
-      int name_start = name_x + (dis ? 1 : 0);
+      // 名字：禁用时先画 * 和一个空格，名字从 name_x+2 开始
+      int name_start = name_x + (dis ? 2 : 0);
       int avail = col - name_start;
       if (avail < 0)
         avail = 0;
