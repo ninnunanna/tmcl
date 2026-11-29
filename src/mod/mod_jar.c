@@ -130,11 +130,175 @@ static bool parse_mcmod(const char *path, ModMeta *out) {
   return true;
 }
 
-// Forge/NeoForge TOML 候选占位，Task 2 补齐
+// 去掉行尾 \r\n
+static void strip_eol(char *s) {
+  size_t n = strlen(s);
+  while (n > 0 && (s[n - 1] == '\r' || s[n - 1] == '\n'))
+    s[--n] = '\0';
+}
+
+// 跳过行首空格与 tab
+static char *skip_leading(char *s) {
+  while (*s == ' ' || *s == '\t')
+    s++;
+  return s;
+}
+
+// 解析等号右边的 TOML 值：双/单引号取到匹配的闭引号（不处理转义），
+// 裸值取到空格/tab/# 前；结果按容量截断。
+static void toml_value(const char *val, char *dst, size_t dst_size) {
+  while (*val == ' ' || *val == '\t')
+    val++;
+  if (*val == '"' || *val == '\'') {
+    char quote = *val++;
+    const char *end = strchr(val, quote);
+    size_t n = end ? (size_t)(end - val) : strlen(val);
+    snprintf(dst, dst_size, "%.*s", (int)n, val);
+    return;
+  }
+  size_t n = 0;
+  while (val[n] && val[n] != ' ' && val[n] != '\t' && val[n] != '#' &&
+         val[n] != '\r' && val[n] != '\n')
+    n++;
+  snprintf(dst, dst_size, "%.*s", (int)n, val);
+}
+
+// 判断是否是表头行（[table] 或 [[array]]），并返回是否恰好为 [[mods]]
+static bool toml_header(const char *line, bool *is_mods) {
+  *is_mods = false;
+  if (line[0] != '[')
+    return false;
+  // 截到 # 注释前，再去掉行尾空白
+  char buf[128];
+  snprintf(buf, sizeof(buf), "%s", line);
+  char *hash = strchr(buf, '#');
+  if (hash)
+    *hash = '\0';
+  strip_eol(buf);
+  size_t n = strlen(buf);
+  while (n > 0 && (buf[n - 1] == ' ' || buf[n - 1] == '\t'))
+    buf[--n] = '\0';
+  if (strcmp(buf, "[[mods]]") == 0) {
+    *is_mods = true;
+    return true;
+  }
+  // 其他任何 [table] / [[array]] 都结束当前段
+  return true;
+}
+
+// Forge/NeoForge mods.toml：只取第一个 [[mods]] 段的 modId/displayName/version
 static bool parse_toml(const char *path, ModMeta *out) {
-  (void)path;
-  (void)out;
-  return false;
+  FILE *fp = fopen(path, "r");
+  if (!fp)
+    return false;
+  char line[512];
+  bool seen_mods = false;
+  bool in_mods = false;
+  while (fgets(line, sizeof(line), fp)) {
+    strip_eol(line);
+    char *p = skip_leading(line);
+    if (!*p || *p == '#')
+      continue;
+    bool is_mods = false;
+    if (toml_header(p, &is_mods)) {
+      // 只进入第一个 [[mods]]；后续任何表头都视为段结束
+      in_mods = is_mods && !seen_mods;
+      if (is_mods)
+        seen_mods = true;
+      continue;
+    }
+    if (!in_mods)
+      continue;
+
+    const struct {
+      const char *key;
+      size_t len;
+      char *dst;
+      size_t dst_size;
+    } fields[] = {
+        {"modId", 5, out->id, sizeof(out->id)},
+        {"displayName", 11, out->name, sizeof(out->name)},
+        {"version", 7, out->version, sizeof(out->version)},
+    };
+    for (size_t i = 0; i < sizeof(fields) / sizeof(fields[0]); i++) {
+      if (strncmp(p, fields[i].key, fields[i].len) != 0)
+        continue;
+      char *eq = p + fields[i].len;
+      while (*eq == ' ' || *eq == '\t')
+        eq++;
+      if (*eq != '=')
+        continue;
+      toml_value(eq + 1, fields[i].dst, fields[i].dst_size);
+      break;
+    }
+  }
+  fclose(fp);
+  if (!seen_mods)
+    return false;
+  // displayName 缺失时回退 modId
+  if (!out->name[0])
+    meta_copy(out->name, sizeof(out->name), out->id);
+  return true;
+}
+
+// 从 MANIFEST.MF 找指定 header；支持 \r\n、行尾空白与续行（下一行以空格开头）
+static bool manifest_find(const char *path, const char *key, char *dst,
+                          size_t dst_size) {
+  FILE *fp = fopen(path, "r");
+  if (!fp)
+    return false;
+  char line[512];
+  bool collecting = false;
+  dst[0] = '\0';
+  while (fgets(line, sizeof(line), fp)) {
+    strip_eol(line);
+    if (line[0] == ' ') {
+      // 续行：拼到当前值后面
+      if (collecting) {
+        size_t used = strlen(dst);
+        if (used < dst_size - 1)
+          snprintf(dst + used, dst_size - used, "%s", skip_leading(line));
+      }
+      continue;
+    }
+    collecting = false;
+    char *colon = strchr(line, ':');
+    if (!colon)
+      continue;
+    *colon = '\0';
+    char *name = line;
+    size_t n = strlen(name);
+    while (n > 0 && (name[n - 1] == ' ' || name[n - 1] == '\t'))
+      name[--n] = '\0';
+    if (strcmp(name, key) != 0)
+      continue;
+    char *val = skip_leading(colon + 1);
+    size_t vn = strlen(val);
+    while (vn > 0 && (val[vn - 1] == ' ' || val[vn - 1] == '\t'))
+      val[--vn] = '\0';
+    snprintf(dst, dst_size, "%s", val);
+    collecting = true;
+  }
+  fclose(fp);
+  return dst[0] != '\0';
+}
+
+// 版本为空或 ${...} 占位符时，回退到 MANIFEST.MF 的版本 header
+static void manifest_version(const char *jar_path, const char *tmp,
+                             ModMeta *meta) {
+  if (meta->version[0] && strncmp(meta->version, "${", 2) != 0)
+    return;
+  if (!unzip_to_temp(jar_path, "META-INF/MANIFEST.MF", tmp)) {
+    remove(tmp);
+    meta->version[0] = '\0';
+    return;
+  }
+  if (!manifest_find(tmp, "Implementation-Version", meta->version,
+                     sizeof(meta->version)) &&
+      !manifest_find(tmp, "Specification-Version", meta->version,
+                     sizeof(meta->version)))
+    meta->version[0] = '\0';
+  remove(tmp);
 }
 
 // ==================== 候选表 ====================
@@ -180,6 +344,8 @@ bool mod_jar_read(const char *jar_path, ModMeta *out) {
       continue;
     if (!meta.id[0] && !meta.name[0] && !meta.version[0])
       continue;
+    // 空版本或 ${...} 占位符统一回退 MANIFEST.MF，避免把占位符显示给用户
+    manifest_version(jar_path, tmp, &meta);
     *out = meta;
     return true;
   }
