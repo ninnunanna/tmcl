@@ -1,5 +1,36 @@
 # TMCL 开发日志
 
+## 2026-11-29 — feat: 模组列表显示 jar 内元数据
+
+### 背景
+模组页此前只显示 jar 文件名，看不到模组名和版本；jar 内元数据已经用于依赖比对
+（`jar_mod_id()`），但没有显示到列表上。
+
+### 变更
+- ✅ 新增 `src/mod/mod_jar.c/h`：读 fabric/quilt/forge TOML/mcmod 元数据，并以
+  MANIFEST.MF 里的版本作回退；解析失败时返回空元数据，不阻塞列表。
+- ✅ `src/mod/mod.h`：新增 `ModEntry`（`file`/`id`/`name`/`version`/`size`/`disabled`），
+  `ModState.entries` 取代原来的 `files`/`disabled` 数组。
+- ✅ `src/mod/mod.c`：`mod_init` 填充元数据与文件大小；列表改为两行一项——第一行
+  序号 + 绿色模组名 + 版本（启用加粗，禁用带 `*` 并整项淡色），第二行文件名 +
+  三个空格 + 大小；启用/禁用、删除适配新结构；删除只有成功才移出列表，失败保留
+  该项；删除后夹紧选中项与滚动位置；重扫前先 `mod_cleanup`。
+- ✅ `src/mod/mod_deps.c`：`jar_mod_id()` 改为 `mod_jar_read()` 的薄封装，行为不变，
+  依赖安装仍按 jar 内 id 识别「已装」。
+- ✅ 修 `new_mod_page` 返回后直接 `mod_init` 导致的旧 `entries` 泄漏：先
+  `mod_cleanup` 再重扫。
+- ✅ `AGENTS.md` 目录树与「模组」机制、设计文档状态同步。
+
+已知非目标：`[i]nfo` 详情页、依赖/冲突展示、排序、元数据缓存留待下一轮。
+
+### 验证
+- `make clean && make` 0 warning
+- `/tmp/tmcl_test_mod_jar`、`/tmp/tmcl_test_jar_mod_id` 均 exit=0；前者覆盖 5 个
+  真实 jar 与合成 TOML/placeholder/坏 jar
+- 页面手测（tmux，临时版本 `tmcl-mod-test`）：两行布局、启用/禁用（`*`、淡色、
+  文件名加/去 `.disabled`）、删除确认/取消、删除失败保留列表项、10 行终端滚动、
+  空列表、坏 jar 名称回退、`n` → `q` 返回后重扫
+
 ## 2026-11-29 — fix: 删除模组前二次确认
 
 ### 背景

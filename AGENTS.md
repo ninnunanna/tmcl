@@ -48,6 +48,7 @@ src/
 ├── account/account.c,h # Account 页：Microsoft / 离线 / LittleSkin / 自定义 Yggdrasil
 ├── mod/
 │   ├── mod.c,h         # 模组列表：启用/禁用（重命名 jar）、删除
+│   ├── mod_jar.c,h     # jar 元数据：fabric/quilt/forge/mcmod + MANIFEST 版本回退
 │   ├── mod_api.c,h     # 纯解析层：Modrinth / CurseForge JSON → 结构体（无 IO）
 │   ├── new_mod.c,h     # 搜索页 + 模组详情 + 下载
 │   └── mod_version_page.c,h # 模组版本筛选与下载
@@ -154,7 +155,8 @@ SIGINT 取消靠全局 `g_cancel`，每 100 ms 轮询，kill 当前 curl/子进�
 
 ### 模组
 
-- `mod.c`：扫 `<mods_dir>/*.jar` 与 `*.jar.disabled`；启用/禁用 = rename 加/去 `.disabled`；删除 = 清屏弹窗确认（`Delete mod:` + 文件名 / `[y/N]`，非 `y`/`Y` 一律取消）后 `remove()`。`mods_dir` 由 `isolate` 决定。
+- `mod.c`：扫 `<mods_dir>/*.jar` 与 `*.jar.disabled`；列表两行一项：第一行序号 + jar 内 `name`（绿色；启用加粗，禁用 `*` + 淡色）+ `version`，第二行文件名 + 三个空格 + 大小；无元数据时名字回退为去掉 `.jar` 的文件名。启用/禁用 = rename 加/去 `.disabled`；删除 = 清屏弹窗确认（`Delete mod:` + 文件名 / `[y/N]`，非 `y`/`Y` 一律取消）后 `remove()`，只有删成功才把该项移出列表。`mods_dir` 由 `isolate` 决定；重扫前先 `mod_cleanup` 释放旧 `entries`。
+- `mod_jar.c`：读 jar 内 fabric/quilt/forge TOML/mcmod 元数据与 MANIFEST 版本回退；`jar_mod_id()` 是它的薄封装，依赖安装仍按 jar 内 id 比对。
 - `new_mod.c` / `mod_version_page.c`：通过 `src/common/http.h` 把 API 响应下载到 `/tmp`，再用 `json_read_file()` 解析后交 `mod_api.c` 的 `mod_api_parse_search/detail/versions`（该文件是纯解析层，不联网）。CurseForge 要 API key（内嵌在 `mod_api.h`）。
 - 下载完成后写进 mods 目录，返回 mod 页会重新扫描。
 
