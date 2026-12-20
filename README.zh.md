@@ -98,6 +98,19 @@ makepkg -si                 # 构建并安装到 /usr/bin/tmcl
 | `accounts.json` | 账户列表（含明文访问令牌，请注意权限） |
 | `authlib-injector.jar` | LittleSkin / 自定义验证服务的登录组件缓存 |
 
+### 微软登录常见错误
+
+微软登录失败时，TMCL 会用整屏错误页显示可操作提示，以及微软返回的 `error` 和
+`error_description`。常见情况：
+
+- `expired_token` / `bad_verification_code`：设备码过期或输入有误，请在 Account
+  页重新开始登录。
+- `authorization_declined`：授权请求被拒绝，请重新开始并批准授权。
+- `invalid_grant`：授权已失效，请重新开始登录。
+- 网络错误：检查网络连接后重试。
+
+这些错误只表示本次登录需要重新开始，并不要求修改账户安全设置（例如开启两步验证）。
+
 ## 参与贡献
 
 - 在 [Codeberg](https://codeberg.org/ninnu/tmcl) 上提交 Issue 报告 Bug 或功能请求

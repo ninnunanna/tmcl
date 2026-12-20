@@ -1,5 +1,23 @@
 # TODO — 开发待办
 
+## Microsoft 登录错误可见性与设备码流程修复（2026-12-19，已实施）
+
+背景：Codeberg issue #1——设备码授权完成后轮询返回 `invalid_grant`，错误被挤在设备码
+界面最后一行，用户看不到原因。协议探针确认 v2 consumers 端点配 title id 会返回
+`AADSTS700016`，因此改用 live.com + Minecraft 官方 Java 版 `MBI_SSL` scope。
+分支 `fix/microsoft-device-flow`。
+
+- [x] `src/account/account.c`：`MS_SCOPE` 改为 `service::user.auth.xboxlive.com::MBI_SSL`；
+      设备码轮询用 `grant_type=device_code`；refresh 带同一 scope
+- [x] `src/account/account.c`：设备码请求/轮询读取 `error`/`error_description`；
+      `authorization_pending` 继续、`slow_down` interval +5s，常见错误映射提示
+- [x] `src/account/account.c`：新增整屏错误页（折行、错误码、Microsoft 描述、等待按键）；
+      `ms_full_login` 全部失败路径走错误页，取消显示 `Login cancelled.`
+- [x] `docs/specs/account-system.md` 更新端点/scope、轮询与错误页契约；
+      `README.md` / `README.zh.md` 补常见登录错误说明
+- [x] 验证：`make clean && make` 0 warning；fake curl + PTY 覆盖完整成功（ASAN）、
+      `invalid_grant`、设备码 400 与取消路径
+
 ## 模组列表显示 jar 内元数据（2026-11-29，已实施）
 
 设计：`superpowers/specs/2026-11-29-mod-list-metadata-design.md`（已批准）；

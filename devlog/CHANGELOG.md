@@ -1,5 +1,32 @@
 # TMCL 开发日志
 
+## 2026-12-19 — fix: Microsoft 登录错误整屏显示并修正设备码 scope
+
+### 背景
+Codeberg issue #1：用户在设备码授权完成后遇到 `invalid_grant`，原来的错误提示只画在
+设备码界面最后两行，很容易看不到，也没有说明如何恢复。
+
+### 变更
+- ✅ `src/account/account.c`：Microsoft scope 改为官方 Java 版使用的
+  `service::user.auth.xboxlive.com::MBI_SSL`，继续使用 `login.live.com` 的
+  device code / token 端点；`ms_refresh` 同步带该 scope。
+- ✅ `src/account/account.c`：设备码轮询改用 `grant_type=device_code`，读取微软返回的
+  `error` 与 `error_description`；支持 `authorization_pending`、`slow_down`（interval
+  +5s），并映射 `expired_token` / `authorization_declined` / `bad_verification_code` /
+  `invalid_grant` 等常见错误。
+- ✅ `src/account/account.c`：新增整屏登录错误页（自动折行、显示错误码与描述、等待按键）；
+  `ms_full_login` 所有失败路径都走错误页，取消显示 `Login cancelled.`，超时不再占用最后一行。
+- ✅ `docs/specs/account-system.md`：补充端点/scope 配套关系、v2 `AADSTS700016` 限制、
+  轮询规则和错误页契约。
+- ✅ `README.md` / `README.zh.md`：补充 Microsoft 登录常见错误与恢复建议（不提示开启 2FA）。
+
+### 验证
+- `make clean && make` 0 warning。
+- fake curl + PTY：完整成功登录（ASAN 构建）写入 `TestUser` 账户；`invalid_grant` 与
+  设备码 HTTP 400 均显示整屏错误页与微软描述；取消路径显示 `Login cancelled.`。
+- 协议实测：`login.live.com/oauth20_connect.srf` + `MBI_SSL` 返回设备码；v2 consumers
+  配 title id 返回 `unauthorized_client`（AADSTS700016），故采用 live.com 流程。
+
 ## 2026-11-29 — feat: 模组列表显示 jar 内元数据
 
 ### 背景

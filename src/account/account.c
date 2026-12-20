@@ -29,7 +29,8 @@ static int ygg_take_token(cJSON *j, char *token_out, size_t token_sz,
 #define MS_TOKEN_URL "https://login.live.com/oauth20_token.srf"
 #define MS_ENTITLEMENTS_URL                                                    \
   "https://api.minecraftservices.com/entitlements/mcstore"
-#define MS_SCOPE "XboxLive.signin offline_access"
+// Minecraft 官方 Java 版在 live.com 旧端点上使用的 scope（MinecraftAuth 同款）
+#define MS_SCOPE "service::user.auth.xboxlive.com::MBI_SSL"
 
 // ======================== HTTP 辅助 ========================
 // 统一走 common/http：POST/GET 返回响应体（动态分配，调用者 free）。
@@ -135,15 +136,17 @@ static char *ms_xbox_auth(const char *ms_token, int *status_out) {
           &post,
           "{\"Properties\":{\"AuthMethod\":\"RPS\",\"SiteName\":\"user.auth."
           "xboxlive.com\","
-          "\"RpsTicket\":\"d=%s\"},\"RelyingParty\":\"http://auth.xboxlive.com\","
+          "\"RpsTicket\":\"d=%s\"},\"RelyingParty\":\"http://"
+          "auth.xboxlive.com\","
           "\"TokenType\":\"JWT\"}",
           ms_token) < 0)
     post = NULL;
   if (!post)
     return NULL;
   int status = 0;
-  char *resp = account_http_fetch("https://user.auth.xboxlive.com/user/authenticate",
-                          post, NULL, "application/json", &status);
+  char *resp =
+      account_http_fetch("https://user.auth.xboxlive.com/user/authenticate",
+                         post, NULL, "application/json", &status);
   free(post);
   if (status_out)
     *status_out = status;
@@ -174,8 +177,9 @@ static char *ms_xsts_auth(const char *xbox_token, int *status_out,
   if (!post)
     return NULL;
   int status = 0;
-  char *resp = account_http_fetch("https://xsts.auth.xboxlive.com/xsts/authorize", post,
-                          NULL, "application/json", &status);
+  char *resp =
+      account_http_fetch("https://xsts.auth.xboxlive.com/xsts/authorize", post,
+                         NULL, "application/json", &status);
   free(post);
   if (status_out)
     *status_out = status;
@@ -247,8 +251,9 @@ static char *ms_mc_login(const char *xsts_json, int *status_out) {
 }
 
 // Step 6: 获取 Minecraft Profile
-// 返回 1 = 取到档案，0 = 服务端确实没有档案（404），-1 = 其它失败（网络/401/5xx）。
-// 404 是「账号还没有 Java 档案」的正常业务状态，不能和网络故障混为一谈。
+// 返回 1 = 取到档案，0 = 服务端确实没有档案（404），-1 =
+// 其它失败（网络/401/5xx）。 404 是「账号还没有 Java
+// 档案」的正常业务状态，不能和网络故障混为一谈。
 static int ms_profile(const char *mc_token, char *uuid_out, size_t uuid_sz,
                       char *name_out, size_t name_sz, int *status_out) {
   int status = 0;
@@ -259,8 +264,9 @@ static int ms_profile(const char *mc_token, char *uuid_out, size_t uuid_sz,
       *status_out = 0;
     return -1;
   }
-  char *resp = account_http_fetch("https://api.minecraftservices.com/minecraft/profile",
-                          NULL, ah, "application/json", &status);
+  char *resp =
+      account_http_fetch("https://api.minecraftservices.com/minecraft/profile",
+                         NULL, ah, "application/json", &status);
   free(ah);
   if (status_out)
     *status_out = status;
@@ -284,10 +290,122 @@ static int ms_profile(const char *mc_token, char *uuid_out, size_t uuid_sz,
   return status == 404 ? 0 : -1;
 }
 
+/* ── Microsoft 登录错误页 ── */
+typedef struct {
+  char hint[512];  // 可操作提示
+  char code[128];  // Microsoft 返回的 error
+  char desc[1024]; // Microsoft 返回的 error_description
+} MsLoginError;
+
+static void ms_error_set(MsLoginError *err, const char *hint) {
+  memset(err, 0, sizeof(*err));
+  if (hint)
+    snprintf(err->hint, sizeof(err->hint), "%s", hint);
+}
+
+static void ms_copy_json_string(cJSON *j, const char *key, char *out,
+                                size_t size) {
+  if (!out || size == 0)
+    return;
+  out[0] = '\0';
+  cJSON *v = cJSON_GetObjectItem(j, key);
+  if (v && cJSON_IsString(v) && v->valuestring)
+    snprintf(out, size, "%s", v->valuestring);
+}
+
+// 在 max_y 之前按终端宽度折行显示，超出行数的内容直接截断
+static void ms_print_wrapped(int *yp, int x, int width, int max_y,
+                             const char *text) {
+  if (!text || !*text || width < 1)
+    return;
+  const char *p = text;
+  int y = *yp;
+  while (*p && y <= max_y) {
+    while (*p == '\n' || *p == '\r' || *p == ' ' || *p == '\t')
+      p++;
+    if (!*p)
+      break;
+    int remaining = (int)strlen(p);
+    int n = remaining < width ? remaining : width;
+    if (n < remaining) {
+      // 尽量在空格处断行，避免把单词拆得太过分
+      int cut = n;
+      while (cut > 0 && p[cut] != ' ' && p[cut] != '\n' && p[cut] != '\r')
+        cut--;
+      if (cut > width / 2)
+        n = cut;
+    }
+    mvaddnstr(y, x, p, n);
+    p += n;
+    y++;
+  }
+  *yp = y;
+}
+
+static void ms_show_login_error(const MsLoginError *err) {
+  int row, col;
+  getmaxyx(stdscr, row, col);
+  clear();
+  nodelay(stdscr, FALSE);
+  if (row < 8 || col < 20) {
+    mvprintw(0, 0, "Microsoft Login");
+    if (row > 1)
+      mvprintw(1, 0, "%s", err->hint[0] ? err->hint : "Login failed.");
+    mvprintw(row > 2 ? row - 2 : 0, 0, "Press any key to return...");
+    refresh();
+    getch();
+    clear();
+    return;
+  }
+
+  int width = col - 8;
+  int max_y = row - 4;
+  int y = 2;
+  mvprintw(y, 4, "Microsoft Login");
+  y += 2;
+  ms_print_wrapped(&y, 4, width, max_y,
+                   err->hint[0] ? err->hint : "Login failed.");
+  if (err->code[0]) {
+    if (y <= max_y)
+      mvprintw(y, 4, "Error: %s", err->code);
+    y++;
+  }
+  if (err->desc[0]) {
+    y++;
+    ms_print_wrapped(&y, 4, width, max_y, err->desc);
+  }
+  mvprintw(row - 3, 2, "Press any key to return...");
+  refresh();
+  getch();
+  clear();
+}
+
+static const char *ms_error_hint_for_code(const char *code) {
+  if (!code || !*code)
+    return NULL;
+  if (strcmp(code, "expired_token") == 0)
+    return "The device code expired. Please start the login again.";
+  if (strcmp(code, "authorization_declined") == 0 ||
+      strcmp(code, "access_denied") == 0)
+    return "You declined the authorization request.";
+  if (strcmp(code, "bad_verification_code") == 0)
+    return "The code you entered was not recognized. Please start again and "
+           "enter the new code carefully.";
+  if (strcmp(code, "invalid_grant") == 0)
+    return "The authorization is no longer valid. Please start the login "
+           "again.";
+  return NULL;
+}
+
 /* ── Microsoft Device Code 请求 ── */
 static char *ms_device_code_req(char **user_code_out, char **verify_uri_out,
                                 int *interval_out, int *expires_out,
-                                int *status_out) {
+                                int *status_out, char *err_out, size_t err_sz,
+                                char *desc_out, size_t desc_sz) {
+  if (err_out && err_sz)
+    err_out[0] = '\0';
+  if (desc_out && desc_sz)
+    desc_out[0] = '\0';
   char *post = NULL;
   asprintf(&post, "client_id=%s&scope=%s&response_type=device_code",
            MICROSOFT_CLIENT_ID, MS_SCOPE);
@@ -295,7 +413,7 @@ static char *ms_device_code_req(char **user_code_out, char **verify_uri_out,
     return NULL;
   int status = 0;
   char *resp = account_http_fetch(MS_DEVICECODE_URL, post, NULL,
-                          "application/x-www-form-urlencoded", &status);
+                                  "application/x-www-form-urlencoded", &status);
   free(post);
   if (status_out)
     *status_out = status;
@@ -306,6 +424,9 @@ static char *ms_device_code_req(char **user_code_out, char **verify_uri_out,
   free(resp);
   if (!j)
     return NULL;
+
+  ms_copy_json_string(j, "error", err_out, err_sz);
+  ms_copy_json_string(j, "error_description", desc_out, desc_sz);
 
   cJSON *dc = cJSON_GetObjectItem(j, "device_code");
   cJSON *uc = cJSON_GetObjectItem(j, "user_code");
@@ -335,8 +456,8 @@ static int ms_check_ownership(const char *mc_token, int *status_out) {
     return -1;
 
   int status = 0;
-  char *resp = account_http_fetch(MS_ENTITLEMENTS_URL, NULL, auth, "application/json",
-                                  &status);
+  char *resp = account_http_fetch(MS_ENTITLEMENTS_URL, NULL, auth,
+                                  "application/json", &status);
   free(auth);
   if (status_out)
     *status_out = status;
@@ -388,8 +509,8 @@ static void gen_client_token(char *out, size_t size) {
     snprintf(out, size,
              "%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-"
              "%02x%02x%02x%02x%02x%02x",
-             b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9],
-             b[10], b[11], b[12], b[13], b[14], b[15]);
+             b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10],
+             b[11], b[12], b[13], b[14], b[15]);
     return;
   }
   // 拿不到随机源时退化成进程级唯一值，作 clientToken 够用
@@ -426,8 +547,8 @@ static cJSON *ygg_auth(const char *server, const char *email,
   return j;
 }
 
-// LittleSkin / Yggdrasil 登录流程：返回 access_token + clientToken + 选中的 profile
-// 如果有多个 profile，让用户选择；单个则自动选择
+// LittleSkin / Yggdrasil 登录流程：返回 access_token + clientToken + 选中的
+// profile 如果有多个 profile，让用户选择；单个则自动选择
 static int ygg_login(const char *server, const char *email,
                      const char *password, char *uuid_out, size_t uuid_sz,
                      char *name_out, size_t name_sz, char *token_out,
@@ -487,7 +608,7 @@ static int ygg_login(const char *server, const char *email,
         if (i == sel)
           attroff(A_REVERSE);
       }
-      mvprintw(7 + count, 4, "j/k: move  Enter: confirm");
+      // mvprintw(7 + count, 4, "j/k: move  Enter: confirm");
       int c = getch();
       if (c == 'j' && sel < count - 1)
         sel++;
@@ -591,63 +712,74 @@ static int ms_full_login(char *name_out, size_t name_sz, char *uuid_out,
   (void)col; // row 用于底部提示行定位，col 未使用
 
   clear();
-  mvprintw(3, 4, "Microsoft Login");
-  mvprintw(5, 4, "Requesting device code...");
+  mvprintw(2, 3, "Microsoft Login");
+  mvprintw(4, 3, "Requesting device code...");
   refresh();
 
-  char *user_code = NULL, *verify_uri = NULL;
+  char *user_code = NULL, *verify_uri = NULL, *device_code = NULL;
+  char *access_token = NULL, *refresh_token = NULL;
+  char *xbl_token = NULL, *xsts_json = NULL, *mc_token = NULL;
   int interval = 5, expires = 900;
   int status = 0;
   char sbuf[32];
-  char *device_code =
-      ms_device_code_req(&user_code, &verify_uri, &interval, &expires, &status);
+  char dev_err[128] = {0}, dev_desc[1024] = {0};
+  MsLoginError err = {0};
+  int ok = 0;
+
+  device_code =
+      ms_device_code_req(&user_code, &verify_uri, &interval, &expires, &status,
+                         dev_err, sizeof(dev_err), dev_desc, sizeof(dev_desc));
   if (!device_code) {
-    mvprintw(7, 4, "Cannot request device code (%s).",
+    snprintf(err.hint, sizeof(err.hint), "Cannot request device code (%s).",
              http_status_text(status, sbuf, sizeof(sbuf)));
-    mvprintw(9, 4, "Press any key to return...");
-    refresh();
-    getch();
-    clear();
-    return 0;
+    snprintf(err.code, sizeof(err.code), "%s", dev_err);
+    snprintf(err.desc, sizeof(err.desc), "%s", dev_desc);
+    goto cleanup;
   }
 
   clear();
-  mvprintw(3, 4, "Microsoft Login");
-  mvprintw(5, 4, "Please open:  https://microsoft.com/link");
-  mvprintw(6, 4, "Enter code:    %s", user_code);
-  mvprintw(9, 4, "Press q to cancel");
+  mvprintw(2, 3, "Microsoft Login");
+  mvprintw(4, 3, "Please open:  %s", verify_uri ? verify_uri : "");
+  mvprintw(5, 3, "Enter code:   %s", user_code ? user_code : "");
+  mvprintw(8, 3, "Press q to cancel");
   refresh();
 
   nodelay(stdscr, TRUE);
-  char *access_token = NULL, *refresh_token = NULL;
   int poll_elapsed = 0, poll_attempts = 0;
+  int next_poll = interval;
 
   while (poll_elapsed < expires) {
     int c = getch();
-    if (c == 'q' || c == 'Q')
-      break;
+    if (c == 'q' || c == 'Q') {
+      nodelay(stdscr, FALSE);
+      ms_error_set(&err, "Login cancelled.");
+      goto cleanup;
+    }
 
     sleep(1);
     poll_elapsed++;
 
-    if (poll_elapsed % interval != 0)
+    if (poll_elapsed < next_poll)
       continue;
 
     char *post = NULL;
-    asprintf(&post,
-             "grant_type=urn:ietf:params:oauth:grant-type:device_code"
-             "&client_id=%s&device_code=%s",
-             MICROSOFT_CLIENT_ID, device_code);
-    if (!post)
-      break;
+    if (asprintf(&post, "grant_type=device_code&client_id=%s&device_code=%s",
+                 MICROSOFT_CLIENT_ID, device_code) < 0)
+      post = NULL;
+    if (!post) {
+      nodelay(stdscr, FALSE);
+      ms_error_set(&err, "Cannot build token request.");
+      goto cleanup;
+    }
 
     char *resp = account_http_fetch(MS_TOKEN_URL, post, NULL,
-                            "application/x-www-form-urlencoded", NULL);
+                                    "application/x-www-form-urlencoded", NULL);
     free(post);
     poll_attempts++;
+    next_poll = poll_elapsed + interval;
 
     if (!resp) {
-      mvprintw(row - 2, 4, "Checking... [%d attempts, %ds elapsed]",
+      mvprintw(row - 3, 3, "Checking... [%d attempts, %ds elapsed]",
                poll_attempts, poll_elapsed);
       refresh();
       continue;
@@ -661,67 +793,72 @@ static int ms_full_login(char *name_out, size_t name_sz, char *uuid_out,
     cJSON *at = cJSON_GetObjectItem(j, "access_token");
     cJSON *rt = cJSON_GetObjectItem(j, "refresh_token");
 
-    if (at && cJSON_IsString(at)) {
+    if (at && cJSON_IsString(at) && at->valuestring) {
       access_token = strdup(at->valuestring);
-      if (rt && cJSON_IsString(rt))
+      if (rt && cJSON_IsString(rt) && rt->valuestring)
         refresh_token = strdup(rt->valuestring);
       cJSON_Delete(j);
       break;
     }
 
-    cJSON *err = cJSON_GetObjectItem(j, "error");
-    if (err && cJSON_IsString(err) &&
-        strcmp(err->valuestring, "authorization_pending") != 0) {
-      mvprintw(row - 2, 4, "Authorization failed: %s", err->valuestring);
-      mvprintw(row - 1, 4, "Press any key to return...");
-      cJSON_Delete(j);
-      free(device_code);
-      free(user_code);
-      free(verify_uri);
-      nodelay(stdscr, FALSE);
-      refresh();
-      getch();
-      clear();
-      return 0;
-    }
+    char ecl[128] = {0}, edesc[1024] = {0};
+    ms_copy_json_string(j, "error", ecl, sizeof(ecl));
+    ms_copy_json_string(j, "error_description", edesc, sizeof(edesc));
     cJSON_Delete(j);
 
-    mvprintw(row - 2, 4, "Checking... [%d attempts, %ds elapsed]",
-             poll_attempts, poll_elapsed);
-    refresh();
+    if (strcmp(ecl, "authorization_pending") == 0) {
+      mvprintw(row - 3, 3, "Checking... [%d attempts, %ds elapsed]",
+               poll_attempts, poll_elapsed);
+      refresh();
+      continue;
+    }
+    if (strcmp(ecl, "slow_down") == 0) {
+      interval += 5;
+      next_poll = poll_elapsed + interval;
+      mvprintw(row - 3, 3, "Slow down requested; retrying in %ds...", interval);
+      refresh();
+      continue;
+    }
+
+    // 错误全屏显示。
+    const char *hint = ms_error_hint_for_code(ecl);
+    if (hint)
+      snprintf(err.hint, sizeof(err.hint), "%s", hint);
+    else if (ecl[0])
+      snprintf(err.hint, sizeof(err.hint), "Authorization failed: %s.", ecl);
+    else
+      snprintf(err.hint, sizeof(err.hint),
+               "Authorization failed: unexpected response.");
+    snprintf(err.code, sizeof(err.code), "%s", ecl);
+    snprintf(err.desc, sizeof(err.desc), "%s", edesc);
+    nodelay(stdscr, FALSE);
+    goto cleanup;
   }
 
   nodelay(stdscr, FALSE);
-  free(device_code);
-  free(user_code);
-  free(verify_uri);
 
   if (!access_token) {
-    mvprintw(row - 1, 4, "Authorization timed out.");
-    mvprintw(row, 4, "Press any key to return...");
-    refresh();
-    getch();
-    clear();
-    free(refresh_token);
-    return 0;
+    ms_error_set(&err, "Authorization timed out.");
+    goto cleanup;
   }
 
-  mvprintw(row - 2, 4, "Approved. Authenticating with Xbox Live...");
+  mvprintw(row - 3, 3, "Approved. Authenticating with Xbox Live...");
   refresh();
 
-  char *xbl_token = ms_xbox_auth(access_token, &status);
+  xbl_token = ms_xbox_auth(access_token, &status);
   if (!xbl_token) {
-    mvprintw(row - 2, 4, "Xbox Live login failed (%s).",
+    snprintf(err.hint, sizeof(err.hint), "Xbox Live login failed (%s).",
              http_status_text(status, sbuf, sizeof(sbuf)));
-    goto fail_with_at;
+    goto cleanup;
   }
 
-  mvprintw(row - 2, 4, "Approved. Authenticating with XSTS...");
+  mvprintw(row - 3, 3, "Approved. Authenticating with XSTS...");
   refresh();
 
   long xerr = 0;
-  char *xsts_json = ms_xsts_auth(xbl_token, &status, &xerr);
+  xsts_json = ms_xsts_auth(xbl_token, &status, &xerr);
   free(xbl_token);
+  xbl_token = NULL;
   if (!xsts_json) {
     if (xerr) {
       const char *msg = "Unknown Xbox error.";
@@ -731,43 +868,42 @@ static int ms_full_login(char *name_out, size_t name_sz, char *uuid_out,
         msg = "No Xbox account.";
       else if (xerr == 2148916238)
         msg = "Child account needs parental consent.";
-      mvprintw(row - 2, 4, "%s (XErr: %ld)", msg, xerr);
+      snprintf(err.hint, sizeof(err.hint), "%s (XErr: %ld)", msg, xerr);
     } else {
-      mvprintw(row - 2, 4, "XSTS authorization failed (%s).",
+      snprintf(err.hint, sizeof(err.hint), "XSTS authorization failed (%s).",
                http_status_text(status, sbuf, sizeof(sbuf)));
     }
-    goto fail_with_at;
+    goto cleanup;
   }
 
-  mvprintw(row - 2, 4, "Approved. Authenticating with Minecraft...");
+  mvprintw(row - 3, 3, "Approved. Authenticating with Minecraft...");
   refresh();
 
-  char *mc_token = ms_mc_login(xsts_json, &status);
+  mc_token = ms_mc_login(xsts_json, &status);
   free(xsts_json);
+  xsts_json = NULL;
   if (!mc_token) {
-    mvprintw(row - 2, 4, "Minecraft login failed (%s).",
+    snprintf(err.hint, sizeof(err.hint), "Minecraft login failed (%s).",
              http_status_text(status, sbuf, sizeof(sbuf)));
-    goto fail_with_at;
+    goto cleanup;
   }
 
-  mvprintw(row - 2, 4, "Approved. Checking game license...");
+  mvprintw(row - 3, 3, "Approved. Checking game license...");
   refresh();
 
   int owns = ms_check_ownership(mc_token, &status);
   if (owns < 0) {
-    mvprintw(row - 2, 4, "Cannot check game license (%s).",
+    snprintf(err.hint, sizeof(err.hint), "Cannot check game license (%s).",
              http_status_text(status, sbuf, sizeof(sbuf)));
-    free(mc_token);
-    goto fail_with_at;
+    goto cleanup;
   }
   if (!owns) {
-    mvprintw(row - 2, 4,
-             "This Microsoft account does not own Minecraft Java Edition.");
-    free(mc_token);
-    goto fail_with_at;
+    ms_error_set(&err, "This Microsoft account does not own Minecraft Java "
+                       "Edition.");
+    goto cleanup;
   }
 
-  mvprintw(row - 2, 4, "Approved. Loading profile...");
+  mvprintw(row - 3, 3, "Approved. Loading profile...");
   refresh();
 
   char ms_uuid[64] = {0}, ms_name[32] = {0};
@@ -776,27 +912,27 @@ static int ms_full_login(char *name_out, size_t name_sz, char *uuid_out,
   if (prof != 1) {
     if (prof == 0) {
       // 拥有授权但没建档案：这是账号侧状态，不要报成网络错误
-      mvprintw(row - 3, 4,
-               "This account owns Java Edition but has no Java profile yet.");
-      mvprintw(row - 2, 4,
-               "Start Java Edition once in the official launcher to create it.");
+      ms_error_set(&err,
+                   "This account owns Java Edition but has no Java profile "
+                   "yet. Start Java Edition once in the official launcher to "
+                   "create it.");
     } else if (status == 401) {
-      mvprintw(row - 2, 4,
-               "Minecraft session expired (HTTP 401). Please log in again.");
+      ms_error_set(&err, "Minecraft session expired (HTTP 401). Please log in "
+                         "again.");
     } else {
-      mvprintw(row - 2, 4, "Cannot load Minecraft profile (%s).",
+      snprintf(err.hint, sizeof(err.hint),
+               "Cannot load Minecraft profile (%s).",
                http_status_text(status, sbuf, sizeof(sbuf)));
     }
-    free(mc_token);
-    goto fail_with_at;
+    goto cleanup;
   }
 
   // MC access token 是约 1078 字节的 JWT，存不下就必须报错，不能静默截断
   if (strlen(mc_token) >= mt_sz) {
-    mvprintw(row - 2, 4, "Minecraft token too long to store (%zu bytes).",
+    snprintf(err.hint, sizeof(err.hint),
+             "Minecraft token too long to store (%zu bytes).",
              strlen(mc_token));
-    free(mc_token);
-    goto fail_with_at;
+    goto cleanup;
   }
   strncpy(name_out, ms_name, name_sz - 1);
   name_out[name_sz - 1] = '\0';
@@ -808,19 +944,25 @@ static int ms_full_login(char *name_out, size_t name_sz, char *uuid_out,
     strncpy(refresh_token_out, refresh_token, rt_sz - 1);
     refresh_token_out[rt_sz - 1] = '\0';
     free(refresh_token);
+    refresh_token = NULL;
   }
-  free(access_token);
-  free(mc_token);
-  clear();
-  return 1;
+  ok = 1;
 
-fail_with_at:
+cleanup:
+  nodelay(stdscr, FALSE);
   free(access_token);
   free(refresh_token);
-  mvprintw(row - 1, 4, "Press any key to return...");
-  refresh();
-  getch();
-  clear();
+  free(device_code);
+  free(user_code);
+  free(verify_uri);
+  free(xbl_token);
+  free(xsts_json);
+  free(mc_token);
+  if (ok) {
+    clear();
+    return 1;
+  }
+  ms_show_login_error(&err);
   return 0;
 }
 
@@ -838,9 +980,8 @@ static int ms_refresh(const char *refresh_token, char *mc_token_out,
     return -1;
 
   int status = 0;
-  char *resp =
-      account_http_fetch(MS_TOKEN_URL, post, NULL,
-                         "application/x-www-form-urlencoded", &status);
+  char *resp = account_http_fetch(MS_TOKEN_URL, post, NULL,
+                                  "application/x-www-form-urlencoded", &status);
   free(post);
   if (!resp)
     return status ? 0 : -1;
@@ -887,7 +1028,8 @@ static int ms_refresh(const char *refresh_token, char *mc_token_out,
 //   0 = 不带（经典刷新）
 //   1 = {"id","name"} 对象（LittleSkin / Yggdrasil Connect 要求这种）
 //   2 = 字符串 id（经典 Yggdrasil 选角色）
-// 返回解析后的 JSON（调用者 cJSON_Delete），失败返回 NULL，HTTP 状态写进 status_out
+// 返回解析后的 JSON（调用者 cJSON_Delete），失败返回 NULL，HTTP 状态写进
+// status_out
 static cJSON *ygg_refresh_req(const char *server, const char *access_token,
                               const char *client_token, const char *uuid,
                               const char *name, int mode, int *status_out) {
@@ -945,7 +1087,8 @@ static int ygg_take_token(cJSON *j, char *token_out, size_t token_sz,
 }
 
 // 刷新 Yggdrasil token（启动前调用）。
-// 返回 1 = 仍然有效或已刷新；0 = 确定失效（需要重新登录）；-1 = 网络失败，状态未知
+// 返回 1 = 仍然有效或已刷新；0 = 确定失效（需要重新登录）；-1 =
+// 网络失败，状态未知
 static int ygg_refresh_token(AccountInfo *a) {
   if (!a || !a->access_token[0] || !a->auth_server[0])
     return -1;
@@ -985,8 +1128,8 @@ static int ygg_refresh_token(AccountInfo *a) {
     if (mode > 0 && (!a->uuid[0] || !a->username[0]))
       break; // 不知道是哪个角色就没法指定
     int st = 0;
-    cJSON *j = ygg_refresh_req(a->auth_server, a->access_token,
-                               a->client_token, a->uuid, a->username, mode, &st);
+    cJSON *j = ygg_refresh_req(a->auth_server, a->access_token, a->client_token,
+                               a->uuid, a->username, mode, &st);
     if (!j) {
       if (st == 0) {
         network_fail = 1; // 网络不通，换形式也没用
@@ -994,7 +1137,8 @@ static int ygg_refresh_token(AccountInfo *a) {
       }
       continue;
     }
-    have = ygg_take_token(j, new_token, sizeof(new_token), new_ct, sizeof(new_ct));
+    have =
+        ygg_take_token(j, new_token, sizeof(new_token), new_ct, sizeof(new_ct));
     cJSON_Delete(j);
     // 401/403 = 令牌本身被拒，指定角色也救不回来
     if (!have && (st == 401 || st == 403))
@@ -1331,15 +1475,15 @@ static void new_account_popup(AccountState *state) {
 
   while (1) {
     clear();
-    mvprintw(3, 4, "Select account type:");
+    mvprintw(2, 3, "Select account type:");
     for (int i = 0; i < type_count; i++) {
       if (i == sel)
         attron(A_REVERSE);
-      mvprintw(5 + i, 6, "%s", types[i]);
+      mvprintw(4 + i, 5, "%s", types[i]);
       if (i == sel)
         attroff(A_REVERSE);
     }
-    mvprintw(11, 4, "j/k: move  Enter: confirm  q: cancel");
+    // mvprintw(11, 4, "j/k: move  Enter: confirm  q: cancel");
 
     int c = getch();
     if (c == 'j' || c == KEY_DOWN) {
@@ -1471,9 +1615,9 @@ static void new_account_popup(AccountState *state) {
     echo();
     curs_set(1);
     clear();
-    mvprintw(3, 4, "LittleSkin Login");
-    mvprintw(5, 4, "Enter email:");
-    mvprintw(7, 4, "> ");
+    mvprintw(3, 3, "LittleSkin Login");
+    mvprintw(5, 3, "Enter email:");
+    mvprintw(7, 3, "> ");
     char email[64] = {0};
     getnstr(email, sizeof(email) - 1);
 
@@ -1496,9 +1640,9 @@ static void new_account_popup(AccountState *state) {
                    ls_name, sizeof(ls_name), ls_token, sizeof(ls_token),
                    ls_client, sizeof(ls_client), ls_err, sizeof(ls_err))) {
       clear();
-      mvprintw(5, 4, "%s",
+      mvprintw(5, 3, "%s",
                ls_err[0] ? ls_err : "Login failed. Check email/password.");
-      mvprintw(7, 4, "Press any key to return...");
+      mvprintw(7, 3, "Press any key to return...");
       getch();
       clear();
       return;
@@ -1535,15 +1679,15 @@ static void new_account_popup(AccountState *state) {
     echo();
     curs_set(1);
     clear();
-    mvprintw(3, 4, "Custom Yggdrasil Login");
-    mvprintw(5, 4, "Enter Yggdrasil API root URL:");
-    mvprintw(6, 4, "(e.g. https://example.com/api/yggdrasil)");
-    mvprintw(8, 4, "> ");
+    mvprintw(2, 3, "Custom Yggdrasil Login");
+    mvprintw(4, 3, "Enter Yggdrasil API root URL:");
+    mvprintw(5, 3, "(e.g. https://example.com/api/yggdrasil)");
+    mvprintw(7, 3, "> ");
     char server_url[256] = {0};
     getnstr(server_url, sizeof(server_url) - 1);
 
-    mvprintw(10, 4, "Enter email:");
-    mvprintw(12, 4, "> ");
+    mvprintw(9, 3, "Enter email:");
+    mvprintw(11, 3, "> ");
     char email[64] = {0};
     getnstr(email, sizeof(email) - 1);
 
@@ -1611,10 +1755,10 @@ static void delete_account_popup(AccountState *state, int index) {
     return;
 
   clear();
-  mvprintw(3, 4, "Delete account:");
-  mvprintw(5, 4, "  %s (%s)", state->accounts[index].username,
+  mvprintw(1, 3, "Delete account:");
+  mvprintw(3, 3, "  %s (%s)", state->accounts[index].username,
            state->accounts[index].type);
-  mvprintw(7, 4, "Are you sure? [y/N]");
+  mvprintw(5, 3, "Are you sure? [y/N]");
 
   int c = getch();
   if (c != 'y' && c != 'Y') {
@@ -1663,12 +1807,12 @@ static void set_skin_popup(AccountInfo *a) {
   echo();
   curs_set(1);
   clear();
-  mvprintw(3, 4, "Set offline skin");
-  mvprintw(5, 4, "Current: %s", a->skin_path[0] ? a->skin_path : "(none)");
-  mvprintw(7, 4, "Enter path to PNG skin file (64x64):");
-  mvprintw(9, 4, "Requires CustomSkinLoader mod to work.");
-  mvprintw(10, 4, "(empty to clear / keep current)");
-  mvprintw(12, 4, "> ");
+  mvprintw(3, 3, "Set offline skin");
+  mvprintw(5, 3, "Current: %s", a->skin_path[0] ? a->skin_path : "(none)");
+  mvprintw(7, 3, "Enter path to PNG skin file (64x64):");
+  mvprintw(9, 3, "Requires CustomSkinLoader mod to work.");
+  mvprintw(10, 3, "(empty to clear / keep current)");
+  mvprintw(12, 3, "> ");
 
   char input[256] = {0};
   getnstr(input, sizeof(input) - 1);
@@ -1781,7 +1925,7 @@ void account_page(int ch, int *middlep, AccountState *state) {
 
   // 空状态
   if (state->account_count == 0) {
-    mvprintw(4, 4, "No accounts. Press [n]ew to add one.");
+    mvprintw(3, 3, "No accounts. Press [n]ew to add one.");
     goto bottom;
   }
 

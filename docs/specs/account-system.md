@@ -118,6 +118,27 @@ Yggdrasil 刷新成功后把新的 `access_token` 与 `client_token` 都写回 `
 4. MS token → Xbox Live → XSTS → Minecraft token
 5. GET Minecraft profile → UUID + username
 
+端点与 scope 必须配套（对齐 MinecraftAuth 的官方 Java 版流程）：
+
+- device code：`https://login.live.com/oauth20_connect.srf`
+- token（设备码轮询与 refresh）：`https://login.live.com/oauth20_token.srf`
+- `client_id`：`00000000402b5328`（Minecraft Java 版 title id）
+- `scope`：`service::user.auth.xboxlive.com::MBI_SSL`
+- 设备码请求带 `response_type=device_code`；轮询 token 用
+  `grant_type=device_code`；refresh 用 `grant_type=refresh_token` 并带同一个 scope。
+- 不能再把 `login.microsoftonline.com/consumers/oauth2/v2.0/*` 与 title id 组合：
+  v2 端点要求 Azure 应用 id，否则返回 `unauthorized_client`（AADSTS700016）。
+
+轮询规则：每秒读一次键盘（`q` 取消），按服务端返回的 `interval` 发请求；`slow_down`
+时 interval 加 5 秒继续；`authorization_pending` 继续等待；到期显示
+`Authorization timed out.`。`expired_token` / `authorization_declined`（或
+`access_denied`）/ `bad_verification_code` / `invalid_grant` 给出对应可操作提示，
+其它错误显示 `Authorization failed: <error>.`。
+
+登录失败统一进入**整屏错误页**：清屏后在屏幕上方显示提示、可选的 `Error: <error>`
+和折行后的 `error_description`，底部是 `Press any key to return...`。不再在设备码
+界面的最后两行挤压错误文本。
+
 #### 状态码处理（`account_http_fetch`）
 
 认证请求统一经 `src/account/account.c` 的 `account_http_fetch()`，它把 HTTP 状态码
