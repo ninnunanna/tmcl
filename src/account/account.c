@@ -1329,6 +1329,8 @@ static int utf8_seq_len(unsigned char b) {
   return 0;
 }
 
+static int consume_escape_sequence(void);
+
 // 读一行用户名，自己按字节收而不用 getnstr：getnstr 按字节截断，中文会在
 // 上限处被切成半个字符，退格也只删一个字节。这里按 UTF-8 字符收，退格删
 // 整个字符，超过 16 个字符或缓冲区容量的按键直接忽略。
@@ -1355,7 +1357,13 @@ static int read_username(int row, int col, char *out, size_t cap) {
       out[len] = '\0';
       break;
     }
-    if (c == 27 || c == 3) { // Esc / Ctrl-C
+    if (c == 27) { // Esc：鼠标滚轮等转义序列不算取消
+      if (consume_escape_sequence())
+        continue;
+      out[0] = '\0';
+      return 0;
+    }
+    if (c == 3) { // Ctrl-C
       out[0] = '\0';
       return 0;
     }
@@ -1406,6 +1414,98 @@ static int read_username(int row, int col, char *out, size_t cap) {
     chars++;
   }
   return len > 0;
+}
+
+// ESC 开头的鼠标滚轮等终端序列：读掉整个序列并返回 1；单独按 Esc 返回 0。
+// 账户输入框里鼠标操作不应该被当成取消键。
+static int consume_escape_sequence(void) {
+  timeout(50);
+  int c = getch();
+  int has_more = (c != ERR);
+  if (has_more && (c == '[' || c == 'O')) {
+    while ((c = getch()) != ERR) {
+      if (c >= 0x40 && c <= 0x7E)
+        break;
+    }
+  }
+  timeout(-1);
+  return has_more;
+}
+
+// 读一行文本（邮箱 / 密码 / URL / 皮肤路径），自己处理 UTF-8 与退格，
+// 支持密码掩码；鼠标滚轮和窗口 resize 都忽略，不会结束输入。
+// 返回 1 = 回车确认，0 = 取消（Esc / Ctrl-C）。
+static int read_text_line(int row, int col, char *out, size_t cap, int mask) {
+  size_t len = 0, cur_start = 0;
+  int need = 0;
+
+  out[0] = '\0';
+  for (;;) {
+    size_t show = need > 0 ? cur_start : len;
+    move(row, col);
+    clrtoeol();
+    if (mask) {
+      for (size_t i = 0; i < show; i++)
+        addch('*');
+    } else if (show > 0) {
+      addnstr(out, (int)show);
+    }
+
+    int c = getch();
+    if (c == '\n' || c == '\r' || c == KEY_ENTER) {
+      if (need > 0)
+        len = cur_start;
+      out[len] = '\0';
+      return 1;
+    }
+    if (c == 27) {
+      if (consume_escape_sequence())
+        continue;
+      out[0] = '\0';
+      return 0;
+    }
+    if (c == 3) { // Ctrl-C
+      out[0] = '\0';
+      return 0;
+    }
+    if (c == KEY_BACKSPACE || c == 127 || c == 8) {
+      if (need > 0) {
+        len = cur_start;
+        need = 0;
+      } else if (len > 0) {
+        do {
+          len--;
+        } while (len > 0 && ((unsigned char)out[len] & 0xC0) == 0x80);
+      }
+      out[len] = '\0';
+      continue;
+    }
+    if (c < 0 || c > 255)
+      continue; // 功能键 / KEY_RESIZE
+
+    unsigned char b = (unsigned char)c;
+    if (need > 0) {
+      if ((b & 0xC0) != 0x80) {
+        len = cur_start;
+        need = 0;
+      } else {
+        out[len++] = (char)c;
+        out[len] = '\0';
+        need--;
+        continue;
+      }
+    }
+    if (b < 32)
+      continue; // ASCII 控制字符
+    int n = utf8_seq_len(b);
+    if (n == 0 ||
+        len + (size_t)n >= cap) // 非法首字节 / 超限
+      continue;
+    cur_start = len;
+    out[len++] = (char)c;
+    out[len] = '\0';
+    need = n - 1;
+  }
 }
 
 typedef enum {
@@ -1559,13 +1659,13 @@ static void new_account_popup(AccountState *state) {
     }
     curs_set(1);
     clear();
-    mvprintw(3, 4, "New offline account");
-    mvprintw(5, 4, "Enter username (max 16 characters):");
-    mvprintw(6, 4, "letters, digits, '_', '-' and Chinese are allowed");
-    mvprintw(8, 4, "> ");
+    mvprintw(2, 3, "New offline account");
+    mvprintw(4, 3, "Enter username (max 16 characters):");
+    mvprintw(5, 3, "letters, digits, '_', '-' and Chinese are allowed");
+    mvprintw(7, 3, "> ");
 
     char input[64] = {0};
-    int got = read_username(8, 6, input, sizeof(input));
+    int got = read_username(7, 5, input, sizeof(input));
 
     curs_set(0);
     clear();
@@ -1584,8 +1684,8 @@ static void new_account_popup(AccountState *state) {
       else
         msg = "Invalid username: only letters, digits, '_', '-' and "
               "Chinese characters are allowed.";
-      mvprintw(5, 4, "%s", msg);
-      mvprintw(7, 4, "Press any key to return...");
+      mvprintw(5, 3, "%s", msg);
+      mvprintw(7, 3, "Press any key to return...");
       getch();
       clear();
       return;
@@ -1594,8 +1694,8 @@ static void new_account_popup(AccountState *state) {
     // 检查重名
     for (int i = 0; i < state->account_count; i++) {
       if (strcmp(state->accounts[i].username, clean) == 0) {
-        mvprintw(5, 4, "Account '%s' already exists!", clean);
-        mvprintw(7, 4, "Press any key to return...");
+        mvprintw(5, 3, "Account '%s' already exists!", clean);
+        mvprintw(7, 3, "Press any key to return...");
         getch();
         clear();
         return;
@@ -1628,22 +1728,26 @@ static void new_account_popup(AccountState *state) {
       no_microsoft();
       return;
     }
-    echo();
     curs_set(1);
     clear();
-    mvprintw(3, 3, "LittleSkin Login");
-    mvprintw(5, 3, "Enter email:");
-    mvprintw(7, 3, "> ");
+    mvprintw(2, 3, "LittleSkin Login");
+    mvprintw(4, 3, "Enter email:");
+    mvprintw(6, 3, "> ");
     char email[64] = {0};
-    getnstr(email, sizeof(email) - 1);
+    if (!read_text_line(6, 5, email, sizeof(email), 0)) {
+      curs_set(0);
+      clear();
+      return;
+    }
 
-    mvprintw(9, 4, "Enter password:");
-    mvprintw(11, 4, "> ");
-    noecho();
+    mvprintw(8, 3, "Enter password:");
+    mvprintw(10, 3, "> ");
     char password[64] = {0};
-    getnstr(password, sizeof(password) - 1);
-    echo();
-    noecho();
+    if (!read_text_line(10, 5, password, sizeof(password), 1)) {
+      curs_set(0);
+      clear();
+      return;
+    }
     curs_set(0);
     clear();
 
@@ -1692,7 +1796,6 @@ static void new_account_popup(AccountState *state) {
       no_microsoft();
       return;
     }
-    echo();
     curs_set(1);
     clear();
     mvprintw(2, 3, "Custom Yggdrasil Login");
@@ -1700,20 +1803,29 @@ static void new_account_popup(AccountState *state) {
     mvprintw(5, 3, "(e.g. https://example.com/api/yggdrasil)");
     mvprintw(7, 3, "> ");
     char server_url[256] = {0};
-    getnstr(server_url, sizeof(server_url) - 1);
+    if (!read_text_line(7, 5, server_url, sizeof(server_url), 0)) {
+      curs_set(0);
+      clear();
+      return;
+    }
 
     mvprintw(9, 3, "Enter email:");
     mvprintw(11, 3, "> ");
     char email[64] = {0};
-    getnstr(email, sizeof(email) - 1);
+    if (!read_text_line(11, 5, email, sizeof(email), 0)) {
+      curs_set(0);
+      clear();
+      return;
+    }
 
     mvprintw(14, 4, "Enter password:");
     mvprintw(16, 4, "> ");
-    noecho();
     char password[64] = {0};
-    getnstr(password, sizeof(password) - 1);
-    echo();
-    noecho();
+    if (!read_text_line(16, 6, password, sizeof(password), 1)) {
+      curs_set(0);
+      clear();
+      return;
+    }
     curs_set(0);
     clear();
 
@@ -1820,23 +1932,21 @@ static void delete_account_popup(AccountState *state, int index) {
 
 // ======================== 皮肤设置弹窗 ========================
 static void set_skin_popup(AccountInfo *a) {
-  echo();
   curs_set(1);
   clear();
-  mvprintw(3, 3, "Set offline skin");
-  mvprintw(5, 3, "Current: %s", a->skin_path[0] ? a->skin_path : "(none)");
-  mvprintw(7, 3, "Enter path to PNG skin file (64x64):");
-  mvprintw(9, 3, "Requires CustomSkinLoader mod to work.");
-  mvprintw(10, 3, "(empty to clear / keep current)");
-  mvprintw(12, 3, "> ");
+  mvprintw(2, 3, "Set offline skin");
+  mvprintw(4, 3, "Current: %s", a->skin_path[0] ? a->skin_path : "(none)");
+  mvprintw(6, 3, "Enter path to PNG skin file (64x64):");
+  mvprintw(8, 3, "Requires CustomSkinLoader mod to work.");
+  mvprintw(9, 3, "(empty to clear / keep current)");
+  mvprintw(11, 3, "> ");
 
   char input[256] = {0};
-  getnstr(input, sizeof(input) - 1);
+  read_text_line(11, 5, input, sizeof(input), 0);
   if (input[0] != '\0') {
     strncpy(a->skin_path, input, sizeof(a->skin_path) - 1);
     a->skin_path[sizeof(a->skin_path) - 1] = '\0';
   }
-  noecho();
   curs_set(0);
   clear();
 }

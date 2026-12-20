@@ -1,5 +1,28 @@
 # TMCL 开发日志
 
+## 2026-12-20 — fix: 账户输入框忽略鼠标滚轮与窗口 resize
+
+### 背景
+离线用户名、LittleSkin、自定义 Yggdrasil 和皮肤路径输入时，鼠标滚轮会发送 ESC
+开头的终端序列导致取消；窗口 resize 会让 `getnstr` 返回 `ERR`，使密码输入直接
+退回账户页。
+
+### 变更
+- ✅ `src/account/account.c`：新增 `consume_escape_sequence()`，丢弃 ESC 开头的
+  鼠标/终端序列，单独按 Esc 仍视为取消。
+- ✅ `src/account/account.c`：新增 `read_text_line()` 替代 `getnstr`，支持 UTF-8
+  与退格、密码掩码，并忽略 `KEY_RESIZE`；离线用户名输入也接入 ESC 序列过滤。
+- ✅ LittleSkin / 自定义 Yggdrasil / 皮肤路径输入全部使用新输入函数。
+- ✅ `src/main.c`：在首次 `initscr()` 及 `endwin()` 后的重启初始化中调用
+  `set_escdelay(25)`，把 Esc 与转义序列的默认 1 秒区分等待降到 25ms。
+
+### 验证
+- `make clean && make` 0 warning。
+- tmux + 真实终端序列：离线用户名、LittleSkin 邮箱/密码、Custom Yggdrasil、
+  皮肤路径输入中滚轮和 resize 均不再退出或串入字符；Enter/Esc 行为正常。
+- Esc 取消耗时从约 1.05 秒降到约 80ms；方向键、鼠标滚轮仍正常解析。
+- fake curl 完整 LittleSkin 登录成功写入账户。
+
 ## 2026-12-20 — fix: 清除 Microsoft 登录状态栏残留文字
 
 ### 背景

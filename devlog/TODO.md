@@ -1,5 +1,18 @@
 # TODO — 开发待办
 
+## 账户输入框鼠标滚轮 / resize 退出修复（2026-12-20，已实施）
+
+背景：账户输入时鼠标滚轮发出的 ESC 序列被当成取消，窗口 resize 会让
+`getnstr` 返回 `ERR` 并提前结束输入。
+
+- [x] `src/account/account.c`：过滤鼠标/终端 ESC 序列，单独 Esc 仍取消
+- [x] `src/account/account.c`：用 `read_text_line()` 替代 `getnstr`，
+      支持 UTF-8、退格、密码掩码并忽略 `KEY_RESIZE`
+- [x] 离线用户名、LittleSkin、Custom Yggdrasil、皮肤路径输入全部接入
+- [x] `src/main.c`：`set_escdelay(25)`，缩短 Esc 取消等待
+- [x] 验证：`make clean && make` 0 warning；tmux 手测滚轮/resize/Enter/Esc；
+      方向键；fake curl 完整 LittleSkin 登录
+
 ## Microsoft 登录状态栏残留修复（2026-12-20，已实施）
 
 背景：登录状态更新为更短文本时，未清除旧行尾，出现 `Approved. Loading

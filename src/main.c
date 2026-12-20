@@ -22,6 +22,7 @@ int main() {
 
   setlocale(LC_ALL, "");
   initscr();
+  set_escdelay(25); // Esc 与转义序列的区分等待（默认 1000ms）
   curs_set(0); // 隐藏光标
   clear();
   cbreak();
@@ -102,6 +103,7 @@ int main() {
     // 如果 begin_version / do_install 调用了 endwin()，重启 ncurses
     if (isendwin()) {
       initscr();
+      set_escdelay(25);
       curs_set(0);
       cbreak();
       noecho();
