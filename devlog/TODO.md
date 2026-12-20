@@ -1,5 +1,21 @@
 # TODO — 开发待办
 
+## incompatible 依赖误报冲突修复（2026-12-20，已实施）
+
+背景：Modrinth `incompatible` 只是"不要和它一起用"的声明；LambDynamicLights
+声明与 RyoamicLights / Sodium Dynamic Lights 不兼容，但两者未安装，安装时仍报
+2 个 Conflict。
+
+- [x] `src/mod/mod_deps.c`：`collect_conflicts` 只在对方已安装（未禁用）或本次
+      将安装（主模组 / 必需闭包 / 已选可选）时记录冲突
+- [x] `src/mod/mod_deps.c`：安装集合收集完后再统一收冲突（含版本替换、选入可选
+      后的重判），冲突按文本去重
+- [x] `src/mod/mod_deps.c`：installed 比对归一化 mod id / slug（去 `-` `_` 小写），
+      修复 `sodium_dynamic_lights` 与 slug `sodium-dynamic-lights` 不匹配
+- [x] 验证：`make clean && make` 0 warning；真实 mods 目录（无冲突模组）安装
+      LambDynamicLights 显示 `1 dependencies`；塞入启用冲突 jar 显示对应 Conflict，
+      禁用后不显示；合成 set 验证必需/已选可选/未选可选判定
+
 ## 账户输入框鼠标滚轮 / resize 退出修复（2026-12-20，已实施）
 
 背景：账户输入时鼠标滚轮发出的 ESC 序列被当成取消，窗口 resize 会让

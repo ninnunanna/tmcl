@@ -18,9 +18,26 @@ static char g_resolved[MOD_MAX_DEP_ENTRIES][64];
 static int g_resolved_count;
 // 与 set->entries 平行：每条必需依赖由谁引入（Task 4 拼 "required by X" 用）
 static char g_parents[MOD_MAX_DEP_ENTRIES][128];
+// 已安装模组（mod id + 文件名），incompatible 冲突只在对方已装时报告
+static char g_installed_ids[MOD_MAX_INSTALLED][128];
+static char g_installed_files[MOD_MAX_INSTALLED][256];
+static int g_installed_count;
+// 主模组 project id：闭包里其他节点声明与主模组不兼容时用于判定"将要安装"
+static char g_main_project_id[64];
+// 主模组依赖声明：选入可选后安装集合变化，主模组的冲突声明要重新判定
+static const ModDependency *g_main_deps;
+static int g_main_dep_count;
+static const char *g_main_title;
+static int g_main_source;
 
 static void reset_dep_tracking(void) {
   g_resolved_count = 0;
+  g_installed_count = 0;
+  g_main_project_id[0] = '\0';
+  g_main_deps = NULL;
+  g_main_dep_count = 0;
+  g_main_title = NULL;
+  g_main_source = 0;
   for (int i = 0; i < MOD_MAX_DEP_ENTRIES; i++) {
     g_resolved[i][0] = '\0';
     g_parents[i][0] = '\0';
@@ -372,9 +389,6 @@ void collect_required_closure(ModDepSet *set, const ModDependency *deps, int n,
     set->count++;
     mark_resolved(deps[i].project_id);
 
-    // 该节点自身的 incompatible 声明也收集（评审定稿：闭包每个节点都收集）
-    collect_conflicts(set, entry.deps, entry.dep_count, entry.name, source);
-
     // 递归收集它的必需依赖（深度上限防恶意依赖图）
     if (depth + 1 <= MOD_MAX_DEP_DEPTH)
       collect_required_closure(set, entry.deps, entry.dep_count, entry.name,
@@ -383,6 +397,63 @@ void collect_required_closure(ModDepSet *set, const ModDependency *deps, int n,
 }
 
 // ==================== 冲突收集 ====================
+// 归一化 mod id / slug：小写并去掉 '-' 与 '_'（如 slug sodium-dynamic-lights
+// 与 jar 内 id sodium_dynamic_lights 视为同一个模组）
+static void normalize_mod_key(const char *in, char *out, size_t out_size) {
+  size_t pos = 0;
+  for (const char *p = in; *p && pos + 1 < out_size; p++) {
+    if (*p == '-' || *p == '_')
+      continue;
+    out[pos++] = (char)tolower((unsigned char)*p);
+  }
+  out[pos] = '\0';
+}
+
+// 已装模组里是否有叫 slug/project_id 的启用模组（禁用的不参与运行时冲突）
+static bool target_installed(const char *slug, const char *project_id) {
+  char nslug[128], npid[128];
+  normalize_mod_key(slug, nslug, sizeof(nslug));
+  normalize_mod_key(project_id, npid, sizeof(npid));
+  for (int i = 0; i < g_installed_count; i++) {
+    size_t len = strlen(g_installed_files[i]);
+    if (len >= 13 &&
+        strcasecmp(g_installed_files[i] + len - 13, ".jar.disabled") == 0)
+      continue;
+    char nid[128];
+    normalize_mod_key(g_installed_ids[i], nid, sizeof(nid));
+    if ((nslug[0] && strcmp(nid, nslug) == 0) ||
+        (npid[0] && strcmp(nid, npid) == 0))
+      return true;
+  }
+  return false;
+}
+
+static bool entry_matches(const ModDepEntry *e, const char *slug,
+                          const char *project_id) {
+  if (project_id[0] && strcmp(e->project_id, project_id) == 0)
+    return true;
+  return slug[0] && e->slug[0] && strcasecmp(e->slug, slug) == 0;
+}
+
+// 冲突声明的对方是否实际存在：已安装（未禁用），或本次将要安装
+// （主模组 / 必需闭包 / 已选可选）
+static bool conflict_target_present(const ModDepSet *set, const char *slug,
+                                    const char *project_id) {
+  if (target_installed(slug, project_id))
+    return true;
+  if (project_id[0] && strcmp(g_main_project_id, project_id) == 0)
+    return true;
+  for (int i = set->opt_n; i < set->count; i++)
+    if (entry_matches(&set->entries[i], slug, project_id))
+      return true;
+  for (int k = 0; k < set->selected_count; k++) {
+    int i = set->selected[k];
+    if (i < set->opt_n && entry_matches(&set->entries[i], slug, project_id))
+      return true;
+  }
+  return false;
+}
+
 void collect_conflicts(ModDepSet *set, const ModDependency *deps, int n,
                        const char *parent_name, int source) {
   for (int i = 0; i < n; i++) {
@@ -391,13 +462,45 @@ void collect_conflicts(ModDepSet *set, const ModDependency *deps, int n,
     if (set->conflict_count >= 8)
       return;
     char name[128];
+    char slug[128] = "";
     if (!fetch_project_name(deps[i].project_id, source, name, sizeof(name),
-                            NULL, 0))
+                            slug, sizeof(slug)))
       snprintf(name, sizeof(name), "%s", deps[i].project_id);
+    // incompatible 只是"不要和它一起用"的声明：对方没装也不在本次安装集合里
+    // 就不算冲突（如 LambDynamicLights 声明与 RyoamicLights 不兼容）
+    if (!conflict_target_present(set, slug, deps[i].project_id))
+      continue;
+    char line[512];
+    snprintf(line, sizeof(line), "%s is incompatible with %s", name,
+             parent_name);
+    bool dup = false;
+    for (int j = 0; j < set->conflict_count; j++)
+      if (strcmp(set->conflicts[j], line) == 0) {
+        dup = true;
+        break;
+      }
+    if (dup)
+      continue;
     snprintf(set->conflicts[set->conflict_count],
-             sizeof(set->conflicts[set->conflict_count]),
-             "%s is incompatible with %s", name, parent_name);
+             sizeof(set->conflicts[set->conflict_count]), "%s", line);
     set->conflict_count++;
+  }
+}
+
+// 收集本次安装集合（必需闭包 + 已选可选）各节点的 incompatible 声明
+static void collect_installed_conflicts(ModDepSet *set) {
+  if (g_main_deps)
+    collect_conflicts(set, g_main_deps, g_main_dep_count,
+                      g_main_title ? g_main_title : "", g_main_source);
+  for (int i = set->opt_n; i < set->count; i++)
+    collect_conflicts(set, set->entries[i].deps, set->entries[i].dep_count,
+                      set->entries[i].name, set->entries[i].source);
+  for (int k = 0; k < set->selected_count; k++) {
+    int i = set->selected[k];
+    if (i < set->opt_n)
+      collect_conflicts(set, set->entries[i].deps,
+                        set->entries[i].dep_count, set->entries[i].name,
+                        set->entries[i].source);
   }
 }
 
@@ -630,6 +733,9 @@ int expand_selected_optionals(ModDepSet *set, const char *mc_version,
     collect_required_closure(set, e->deps, e->dep_count, e->name, 1, e->source,
                              mc_version, modloader);
   }
+  // 补收冲突声明：选入可选后安装集合变了，旧节点声明与可选不兼容也要算
+  // （已收过的冲突按文本去重）
+  collect_installed_conflicts(set);
 
   if (set->conflict_count > saved_conf || set->unresolved > saved_un) {
     for (int i = saved_conf; i < set->conflict_count; i++)
@@ -734,6 +840,14 @@ int mod_deps_run(const char *mods_dir, const char *mc_version,
   memset(&set, 0, sizeof(set));
   reset_dep_tracking();
   mark_resolved(main_project_id); // 预置主模组，防环回
+  snprintf(g_main_project_id, sizeof(g_main_project_id), "%s",
+           main_project_id);
+  g_main_deps = main_deps;
+  g_main_dep_count = main_dep_count;
+  g_main_title = main_title;
+  g_main_source = source;
+  build_installed(mods_dir, g_installed_ids, g_installed_files,
+                  MOD_MAX_INSTALLED, &g_installed_count);
 
   log_step(LOG_INFO, "Calculating dependencies");
 
@@ -758,7 +872,8 @@ int mod_deps_run(const char *mods_dir, const char *mc_version,
   // 必需闭包 + 主模组自身冲突
   collect_required_closure(&set, main_deps, main_dep_count, main_title, 1,
                            source, mc_version, modloader);
-  collect_conflicts(&set, main_deps, main_dep_count, main_title, source);
+  // 闭包收集完再收冲突：冲突目标可能排在闭包后面才被加入
+  collect_installed_conflicts(&set);
 
   mark_installed(&set, mods_dir); // 列表 (installed) 显示与替换状态
 

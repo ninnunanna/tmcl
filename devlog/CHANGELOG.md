@@ -1,5 +1,27 @@
 # TMCL 开发日志
 
+## 2026-12-20 — fix: incompatible 声明只对实际存在的模组报冲突
+
+### 背景
+Modrinth 的 `incompatible` 声明表示"不要和 X 一起用"，不是"X 已经安装"。
+LambDynamicLights 声明与 RyoamicLights、Sodium Dynamic Lights 不兼容，但这两个
+模组并未安装，TMCL 安装时仍报 2 个 Conflict，把用户吓到取消。
+
+### 变更
+- ✅ `src/mod/mod_deps.c`：`collect_conflicts` 只在对方已安装（启用状态）或本次
+  将安装（主模组 / 必需闭包 / 已选可选）时记录冲突；禁用的模组不算。
+- ✅ `src/mod/mod_deps.c`：冲突收集移到安装集合确定之后（闭包完成、选入可选后
+  重判），并按描述文本去重，避免遗漏闭包后加入的目标。
+- ✅ `src/mod/mod_deps.c`：已装比对归一化 mod id / slug（小写并去掉 `-` `_`），
+  修复 `sodium_dynamic_lights` 与 slug `sodium-dynamic-lights` 对不上。
+
+### 验证
+- `make clean && make` 0 warning。
+- 真实 mods 目录 + LambDynamicLights 4.13.1：不再显示 Conflict，只列 Fabric API；
+  放入 `ryoamiclights` / `sodium_dynamic_lights` jar 后恢复显示 2 条 Conflict，
+  改成 `.jar.disabled` 后不显示。
+- 合成 ModDepSet：必需条目、已选可选里匹配到目标会报冲突，未选可选不报。
+
 ## 2026-12-20 — fix: 账户输入框忽略鼠标滚轮与窗口 resize
 
 ### 背景
