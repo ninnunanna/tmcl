@@ -1,5 +1,14 @@
 # TODO — 开发待办
 
+## Microsoft 登录状态栏残留修复（2026-12-20，已实施）
+
+背景：登录状态更新为更短文本时，未清除旧行尾，出现 `Approved. Loading
+profile...nse...craft...`。
+
+- [x] `src/account/account.c`：设备码轮询和后续登录阶段更新状态行前清除整行
+- [x] 验证：`make clean && make` 0 warning；tmux + fake curl 确认 approved 与
+      slow_down → checking 切换均无残留
+
 ## Microsoft 登录错误可见性与设备码流程修复（2026-12-19，已实施）
 
 背景：Codeberg issue #1——设备码授权完成后轮询返回 `invalid_grant`，错误被挤在设备码

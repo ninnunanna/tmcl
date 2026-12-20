@@ -779,6 +779,8 @@ static int ms_full_login(char *name_out, size_t name_sz, char *uuid_out,
     next_poll = poll_elapsed + interval;
 
     if (!resp) {
+      move(row - 3, 0);
+      clrtoeol();
       mvprintw(row - 3, 3, "Checking... [%d attempts, %ds elapsed]",
                poll_attempts, poll_elapsed);
       refresh();
@@ -807,6 +809,8 @@ static int ms_full_login(char *name_out, size_t name_sz, char *uuid_out,
     cJSON_Delete(j);
 
     if (strcmp(ecl, "authorization_pending") == 0) {
+      move(row - 3, 0);
+      clrtoeol();
       mvprintw(row - 3, 3, "Checking... [%d attempts, %ds elapsed]",
                poll_attempts, poll_elapsed);
       refresh();
@@ -815,6 +819,8 @@ static int ms_full_login(char *name_out, size_t name_sz, char *uuid_out,
     if (strcmp(ecl, "slow_down") == 0) {
       interval += 5;
       next_poll = poll_elapsed + interval;
+      move(row - 3, 0);
+      clrtoeol();
       mvprintw(row - 3, 3, "Slow down requested; retrying in %ds...", interval);
       refresh();
       continue;
@@ -842,6 +848,8 @@ static int ms_full_login(char *name_out, size_t name_sz, char *uuid_out,
     goto cleanup;
   }
 
+  move(row - 3, 0);
+  clrtoeol();
   mvprintw(row - 3, 3, "Approved. Authenticating with Xbox Live...");
   refresh();
 
@@ -852,6 +860,8 @@ static int ms_full_login(char *name_out, size_t name_sz, char *uuid_out,
     goto cleanup;
   }
 
+  move(row - 3, 0);
+  clrtoeol();
   mvprintw(row - 3, 3, "Approved. Authenticating with XSTS...");
   refresh();
 
@@ -876,6 +886,8 @@ static int ms_full_login(char *name_out, size_t name_sz, char *uuid_out,
     goto cleanup;
   }
 
+  move(row - 3, 0);
+  clrtoeol();
   mvprintw(row - 3, 3, "Approved. Authenticating with Minecraft...");
   refresh();
 
@@ -888,6 +900,8 @@ static int ms_full_login(char *name_out, size_t name_sz, char *uuid_out,
     goto cleanup;
   }
 
+  move(row - 3, 0);
+  clrtoeol();
   mvprintw(row - 3, 3, "Approved. Checking game license...");
   refresh();
 
@@ -903,6 +917,8 @@ static int ms_full_login(char *name_out, size_t name_sz, char *uuid_out,
     goto cleanup;
   }
 
+  move(row - 3, 0);
+  clrtoeol();
   mvprintw(row - 3, 3, "Approved. Loading profile...");
   refresh();
 

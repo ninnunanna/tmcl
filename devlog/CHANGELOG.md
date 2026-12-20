@@ -1,5 +1,23 @@
 # TMCL 开发日志
 
+## 2026-12-20 — fix: 清除 Microsoft 登录状态栏残留文字
+
+### 背景
+Microsoft 登录状态从较长文本切换到较短文本时（如 `Approved. Authenticating with
+Minecraft...` → `Approved. Loading profile...`），旧文本尾部会留在屏幕上，变成
+`Approved. Loading profile...nse...craft...`。
+
+### 变更
+- ✅ `src/account/account.c`：设备码轮询与后续登录阶段每次更新 `row - 3` 状态行前，
+  先 `move(row - 3, 0)` + `clrtoeol()` 清除整行，再打印新状态。
+
+### 验证
+- `make clean && make` 0 warning。
+- tmux + fake curl：
+  `Approved. Loading profile...` 不再带旧文本尾部；
+  `Slow down requested; retrying in 6s...` 切换到
+  `Checking... [2 attempts, 7s elapsed]` 后也无残留。
+
 ## 2026-12-19 — fix: Microsoft 登录错误整屏显示并修正设备码 scope
 
 ### 背景
