@@ -6,6 +6,8 @@ CFLAGS ?= -O2
 # 大量替换前先压掉 -O2 下才会出现的这批误报（见 devlog/TODO.md）
 CFLAGS += -Wall -Wno-stringop-truncation \
           -Isrc -Isrc/account -Isrc/config -Isrc/version -Isrc/home -Isrc/mod
+# 自动生成头文件依赖：结构体布局变化时，所有包含该头文件的 .o 都必须重编
+CFLAGS += -MMD -MP
 # 默认带上 FULL RELRO；打包工具设置了 LDFLAGS 时以它为准
 LDFLAGS ?= -Wl,-z,relro,-z,now
 LIBS = -lncursesw -lcjson -lcurl -lpthread
@@ -24,6 +26,7 @@ SOURCES := $(wildcard src/*.c) \
 
 # 生成对应的目标文件路径
 OBJS := $(patsubst src/%,build/%,$(SOURCES:.c=.o))
+DEPS := $(OBJS:.o=.d)
 
 # 默认目标
 all: $(TARGET)
@@ -33,9 +36,11 @@ $(TARGET): $(OBJS)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LIBS)
 
 # 编译每个 .c 文件为 .o 文件
-build/%.o: src/%.c
+build/%.o: src/%.c Makefile
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
+
+-include $(DEPS)
 
 # 清理生成的文件
 clean:

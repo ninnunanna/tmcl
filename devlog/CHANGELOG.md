@@ -1,5 +1,25 @@
 # TMCL 开发日志
 
+## 2026-12-28 — fix: Makefile 自动生成头文件依赖，修复空 --uuid 崩溃
+
+### 背景
+`src/account/account.h` 的 `AccountInfo.username` 从 `char[32]` 改为
+`char[64]` 后，已安装的旧构建中 `version.o` 未重编，`begin_version` 仍按旧
+结构体偏移读取 `uuid` 与 token，启动时传入空 `--uuid`，Java 报
+`Invalid UUID string`。原 Makefile 的编译规则只依赖 `.c` 文件，不依赖头文件。
+
+### 变更
+- ✅ `Makefile`：`CFLAGS` 增加 `-MMD -MP`，汇总 `DEPS` 并 `-include`；`.o`
+  规则追加 `Makefile` 依赖，结构体布局变化后自动重编所有包含该头文件的源文件。
+
+### 验证
+- `make clean && make` 0 warning。
+- `touch src/account/account.h` 后 `make -n` 显示将重编 `account.c` 与
+  `version.c`；实际重编后再次 `make` 无需操作。
+- `superpowers/tmp/run_http_tests.sh` 全部模式 PASS；基准 32×200 为 37.9 ms、
+  32 次连接（本次无 HTTP 代码改动，仅回归验证）。
+- 已安装的 `/usr/bin/tmcl` 仍是旧构建，需要重新构建并安装后才会使用新逻辑。
+
 ## 2026-12-28 — feat: 引入 libcurl 替换外部 curl 并优化 HTTP 层
 
 ### 背景
