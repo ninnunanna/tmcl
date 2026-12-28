@@ -34,6 +34,55 @@ static pthread_once_t g_init_once = PTHREAD_ONCE_INIT;
 static int g_init_ok = 0;
 static pthread_key_t g_handle_key;
 static int g_key_ok = 0;
+static pthread_mutex_t g_share_locks[CURL_LOCK_DATA_LAST];
+static CURLSH *g_share = NULL;
+
+// 线程内句柄复用可以保留连接、DNS 与 TLS 会话缓存，省掉每次请求的重新建连
+// 和握手。g_share 再让进程内各线程共享 DNS 与 TLS session；连接缓存仍归
+// 各自的 easy handle。以后如果并行下载的线程数成为瓶颈，批量下载可以改用
+// libcurl multi（方案 B）进一步合并连接与事件循环。
+
+static void share_lock_cb(CURL *handle, curl_lock_data data,
+                          curl_lock_access access, void *userptr) {
+  (void)handle;
+  (void)access;
+  (void)userptr;
+  if (data >= 0 && data < CURL_LOCK_DATA_LAST)
+    pthread_mutex_lock(&g_share_locks[data]);
+}
+
+static void share_unlock_cb(CURL *handle, curl_lock_data data,
+                            void *userptr) {
+  (void)handle;
+  (void)userptr;
+  if (data >= 0 && data < CURL_LOCK_DATA_LAST)
+    pthread_mutex_unlock(&g_share_locks[data]);
+}
+
+static void init_share(void) {
+  for (int i = 0; i < CURL_LOCK_DATA_LAST; i++) {
+    if (pthread_mutex_init(&g_share_locks[i], NULL) != 0) {
+      for (int j = 0; j < i; j++)
+        pthread_mutex_destroy(&g_share_locks[j]);
+      return;
+    }
+  }
+  CURLSH *share = curl_share_init();
+  if (!share)
+    return;
+  if (curl_share_setopt(share, CURLSHOPT_LOCKFUNC, share_lock_cb) !=
+          CURLSHE_OK ||
+      curl_share_setopt(share, CURLSHOPT_UNLOCKFUNC, share_unlock_cb) !=
+          CURLSHE_OK ||
+      curl_share_setopt(share, CURLSHOPT_SHARE, CURL_LOCK_DATA_DNS) !=
+          CURLSHE_OK ||
+      curl_share_setopt(share, CURLSHOPT_SHARE,
+                        CURL_LOCK_DATA_SSL_SESSION) != CURLSHE_OK) {
+    curl_share_cleanup(share);
+    return;
+  }
+  g_share = share;
+}
 
 static void handle_destructor(void *ptr) {
   if (ptr)
@@ -46,6 +95,7 @@ static void global_init_once(void) {
   if (pthread_key_create(&g_handle_key, handle_destructor) == 0) {
     g_key_ok = 1;
     g_init_ok = 1;
+    init_share();
   }
 }
 
@@ -164,6 +214,8 @@ static int build_headers(const char *content_type, const HttpOpts *o,
 }
 
 static void set_common_opts(CURL *handle, const HttpOpts *o) {
+  if (g_share)
+    curl_easy_setopt(handle, CURLOPT_SHARE, g_share);
   curl_easy_setopt(handle, CURLOPT_NOSIGNAL, 1L);
   curl_easy_setopt(handle, CURLOPT_FOLLOWLOCATION,
                    o->no_follow_redirects ? 0L : 1L);
@@ -218,6 +270,7 @@ static char *memory_request(const char *url, const char *body,
 
   set_common_opts(handle, o);
   curl_easy_setopt(handle, CURLOPT_URL, url);
+  curl_easy_setopt(handle, CURLOPT_ACCEPT_ENCODING, "");
   curl_easy_setopt(handle, CURLOPT_WRITEFUNCTION, mem_write_cb);
   curl_easy_setopt(handle, CURLOPT_WRITEDATA, &buf);
   curl_easy_setopt(handle, CURLOPT_HTTPHEADER, headers);
@@ -299,6 +352,7 @@ static HttpResult http_download_file_once(const char *url, const char *dest,
 
   set_common_opts(handle, o);
   curl_easy_setopt(handle, CURLOPT_URL, url);
+  curl_easy_setopt(handle, CURLOPT_BUFFERSIZE, 65536L);
   curl_easy_setopt(handle, CURLOPT_WRITEFUNCTION, file_write_cb);
   curl_easy_setopt(handle, CURLOPT_WRITEDATA, &sink);
   curl_easy_setopt(handle, CURLOPT_HTTPHEADER, headers);
