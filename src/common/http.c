@@ -2,33 +2,74 @@
 
 #include "common/http.h"
 
-#include <errno.h>
+#include <curl/curl.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/types.h>
-#include <sys/wait.h>
-#include <unistd.h>
 
 #include "common/file.h"
 #include "common/mirror.h"
 
-#define HTTP_MAX_ARGS 80
 #define HTTP_MAX_HEADERS 24
+#define HTTP_MAX_REDIRS 50
+#define HTTP_MEM_INITIAL_CAP 4096
 
 // 调用方没指定时用的连接超时。DNS 被污染或主机不可达时，curl 默认会等很久
 // （IPv6 连接超时默认 300s），表现为界面卡死；这里兜底 15s。
 #define HTTP_DEFAULT_CONNECT_TIMEOUT 15
 
-// 内存请求要拿状态码：让 curl 在 body 末尾追加一行标记，读完再剥离。
-// 用标记而不是 -i（响应头）是为了不解析 HTTP 头，也不改变 body 的语义。
-#define HTTP_STATUS_TAG "@@TMCL_HTTP_STATUS:"
-#define HTTP_STATUS_FORMAT "\n" HTTP_STATUS_TAG "%{http_code}@@"
+typedef struct {
+  char *data;
+  size_t len;
+  size_t cap;
+} MemBuf;
 
 typedef struct {
-  char *items[HTTP_MAX_ARGS];
-  int count;
-} HttpArgv;
+  FILE *fp;
+  const volatile sig_atomic_t *cancel;
+} FileSink;
+
+static pthread_once_t g_init_once = PTHREAD_ONCE_INIT;
+static int g_init_ok = 0;
+static pthread_key_t g_handle_key;
+static int g_key_ok = 0;
+
+static void handle_destructor(void *ptr) {
+  if (ptr)
+    curl_easy_cleanup((CURL *)ptr);
+}
+
+static void global_init_once(void) {
+  if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK)
+    return;
+  if (pthread_key_create(&g_handle_key, handle_destructor) == 0) {
+    g_key_ok = 1;
+    g_init_ok = 1;
+  }
+}
+
+static int curl_init(void) {
+  pthread_once(&g_init_once, global_init_once);
+  return g_init_ok;
+}
+
+static CURL *thread_handle(void) {
+  if (!g_key_ok)
+    return NULL;
+  CURL *handle = pthread_getspecific(g_handle_key);
+  if (!handle) {
+    handle = curl_easy_init();
+    if (!handle)
+      return NULL;
+    if (pthread_setspecific(g_handle_key, handle) != 0) {
+      curl_easy_cleanup(handle);
+      return NULL;
+    }
+  }
+  curl_easy_reset(handle);
+  return handle;
+}
 
 // 有效连接超时：调用方给了正数就用它，否则用默认值。
 static int connect_timeout(const HttpOpts *o) {
@@ -36,333 +77,242 @@ static int connect_timeout(const HttpOpts *o) {
                                     : HTTP_DEFAULT_CONNECT_TIMEOUT;
 }
 
-static int argv_add(HttpArgv *a, char *s) {
-  if (a->count >= HTTP_MAX_ARGS - 1)
-    return -1;
-  a->items[a->count++] = s;
-  return 0;
+static int xferinfo_cb(void *clientp, curl_off_t dltotal, curl_off_t dlnow,
+                       curl_off_t ultotal, curl_off_t ulnow) {
+  (void)dltotal;
+  (void)dlnow;
+  (void)ultotal;
+  (void)ulnow;
+  const volatile sig_atomic_t *cancel = clientp;
+  return (cancel && *cancel) ? 1 : 0;
 }
 
-#define HTTP_ARG(a, s, ret)                                                    \
-  do {                                                                         \
-    if (argv_add(&(a), (char *)(s)) != 0)                                      \
-      return (ret);                                                            \
-  } while (0)
-
-// 拼 "Content-Type: ..."；返回 0 成功，-1 表示过长。
-static int build_content_type(const char *content_type, char *buf,
-                              size_t buf_size, const char **out) {
-  *out = NULL;
-  if (!content_type)
+static size_t mem_write_cb(char *ptr, size_t size, size_t nmemb,
+                           void *userdata) {
+  MemBuf *buf = userdata;
+  if (size != 0 && nmemb > (size_t)-1 / size)
     return 0;
-
-  int n = snprintf(buf, buf_size, "Content-Type: %s", content_type);
-  if (n < 0 || (size_t)n >= buf_size)
-    return -1;
-  *out = buf;
-  return 0;
-}
-
-static char *read_all_fd(int fd) {
-  size_t cap = 4096;
-  size_t len = 0;
-  char *buf = malloc(cap);
-  if (!buf)
-    return NULL;
-
-  for (;;) {
-    if (len + 1 >= cap) {
-      size_t new_cap = cap * 2;
-      char *new_buf = realloc(buf, new_cap);
-      if (!new_buf) {
-        free(buf);
-        return NULL;
-      }
-      buf = new_buf;
-      cap = new_cap;
-    }
-
-    ssize_t n = read(fd, buf + len, cap - len - 1);
-    if (n < 0) {
-      if (errno == EINTR)
-        continue;
-      free(buf);
-      return NULL;
-    }
-    if (n == 0)
-      break;
-    len += (size_t)n;
-  }
-
-  buf[len] = '\0';
-  return buf;
-}
-
-// 剥离 -w 追加的状态码标记并返回状态码；没有标记返回 0（未请求状态码）。
-static int take_status(char *body) {
-  if (!body)
+  size_t bytes = size * nmemb;
+  if (bytes > (size_t)-1 - buf->len - 1)
     return 0;
-  char *p = strstr(body, "\n" HTTP_STATUS_TAG);
-  if (!p)
-    return 0;
-  int code = atoi(p + strlen("\n" HTTP_STATUS_TAG));
-  *p = '\0';
-  return code;
-}
-
-// 内存请求：curl 的 stdout 接到管道；即使 curl 退出码非 0 也返回已读 body。
-// status_out 非 NULL 时写入 HTTP 状态码，0 表示 curl 根本没拿到响应。
-static char *run_curl_memory(char *const argv[], int *status_out) {
-  int fds[2];
-  if (pipe(fds) != 0)
-    return NULL;
-
-  pid_t pid = fork();
-  if (pid < 0) {
-    close(fds[0]);
-    close(fds[1]);
-    return NULL;
-  }
-
-  if (pid == 0) {
-    close(fds[0]);
-    if (dup2(fds[1], STDOUT_FILENO) < 0)
-      _exit(127);
-    close(fds[1]);
-    execvp("curl", argv);
-    _exit(127);
-  }
-
-  close(fds[1]);
-  char *body = read_all_fd(fds[0]);
-  close(fds[0]);
-
-  int status;
-  while (waitpid(pid, &status, 0) < 0) {
-    if (errno != EINTR) {
-      free(body);
-      return NULL;
-    }
-  }
-  if (status_out)
-    *status_out = take_status(body);
-  return body;
-}
-
-static HttpResult wait_for_download(pid_t pid,
-                                    const volatile sig_atomic_t *cancel) {
-  int status;
-
-  if (!cancel) {
-    while (waitpid(pid, &status, 0) < 0) {
-      if (errno != EINTR)
-        return HTTP_WAIT_ERR;
-    }
-  } else {
-    for (;;) {
-      if (*cancel) {
-        kill(pid, SIGKILL);
-        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
-        }
-        return HTTP_CANCELED;
-      }
-
-      pid_t r = waitpid(pid, &status, WNOHANG);
-      if (r == pid)
+  size_t need = buf->len + bytes + 1;
+  if (need > buf->cap) {
+    size_t new_cap = buf->cap ? buf->cap : HTTP_MEM_INITIAL_CAP;
+    while (new_cap < need) {
+      if (new_cap > (size_t)-1 / 2) {
+        new_cap = need;
         break;
-      if (r < 0) {
-        if (errno == EINTR)
-          continue;
-        return HTTP_WAIT_ERR;
       }
-      usleep(100000);
+      new_cap *= 2;
     }
+    char *new_data = realloc(buf->data, new_cap);
+    if (!new_data)
+      return 0;
+    buf->data = new_data;
+    buf->cap = new_cap;
+  }
+  memcpy(buf->data + buf->len, ptr, bytes);
+  buf->len += bytes;
+  buf->data[buf->len] = '\0';
+  return bytes;
+}
+
+static size_t file_write_cb(char *ptr, size_t size, size_t nmemb,
+                            void *userdata) {
+  FileSink *sink = userdata;
+  if (sink->cancel && *sink->cancel)
+    return 0;
+  if (size != 0 && nmemb > (size_t)-1 / size)
+    return 0;
+  size_t bytes = size * nmemb;
+  return fwrite(ptr, 1, bytes, sink->fp);
+}
+
+// 拼 "Content-Type: ..." 与用户 header；返回 0 成功，-1 表示无效或分配失败。
+static int build_headers(const char *content_type, const HttpOpts *o,
+                         struct curl_slist **out) {
+  *out = NULL;
+  if (o->header_count < 0 || o->header_count > HTTP_MAX_HEADERS)
+    return -1;
+  if (o->header_count > 0 && !o->headers)
+    return -1;
+
+  struct curl_slist *list = NULL;
+  if (content_type) {
+    char line[512];
+    int n = snprintf(line, sizeof(line), "Content-Type: %s", content_type);
+    if (n < 0 || (size_t)n >= sizeof(line))
+      return -1;
+    list = curl_slist_append(list, line);
+    if (!list)
+      return -1;
+  }
+  for (int i = 0; i < o->header_count; i++) {
+    if (!o->headers[i]) {
+      curl_slist_free_all(list);
+      return -1;
+    }
+    struct curl_slist *next = curl_slist_append(list, o->headers[i]);
+    if (!next) {
+      curl_slist_free_all(list);
+      return -1;
+    }
+    list = next;
+  }
+  *out = list;
+  return 0;
+}
+
+static void set_common_opts(CURL *handle, const HttpOpts *o) {
+  curl_easy_setopt(handle, CURLOPT_NOSIGNAL, 1L);
+  curl_easy_setopt(handle, CURLOPT_FOLLOWLOCATION,
+                   o->no_follow_redirects ? 0L : 1L);
+  curl_easy_setopt(handle, CURLOPT_MAXREDIRS, (long)HTTP_MAX_REDIRS);
+  curl_easy_setopt(handle, CURLOPT_CONNECTTIMEOUT,
+                   (long)connect_timeout(o));
+  if (o->max_time_sec > 0)
+    curl_easy_setopt(handle, CURLOPT_TIMEOUT, (long)o->max_time_sec);
+  curl_easy_setopt(handle, CURLOPT_FAILONERROR,
+                   o->fail_on_http_error ? 1L : 0L);
+  if (o->cancel) {
+    curl_easy_setopt(handle, CURLOPT_NOPROGRESS, 0L);
+    curl_easy_setopt(handle, CURLOPT_XFERINFOFUNCTION, xferinfo_cb);
+    curl_easy_setopt(handle, CURLOPT_XFERINFODATA, (void *)o->cancel);
+  }
+}
+
+static int mem_buf_init(MemBuf *buf) {
+  buf->data = malloc(HTTP_MEM_INITIAL_CAP);
+  if (!buf->data)
+    return -1;
+  buf->len = 0;
+  buf->cap = HTTP_MEM_INITIAL_CAP;
+  buf->data[0] = '\0';
+  return 0;
+}
+
+static char *memory_request(const char *url, const char *body,
+                            const char *content_type, const HttpOpts *o) {
+  if (!url)
+    return NULL;
+  if (o->status_out)
+    *o->status_out = 0;
+  if (!curl_init())
+    return NULL;
+
+  struct curl_slist *headers = NULL;
+  if (build_headers(content_type, o, &headers) != 0)
+    return NULL;
+
+  CURL *handle = thread_handle();
+  if (!handle) {
+    curl_slist_free_all(headers);
+    return NULL;
   }
 
-  if (WIFEXITED(status) && WEXITSTATUS(status) == 0)
-    return HTTP_OK;
-  return HTTP_ERR;
+  MemBuf buf;
+  if (mem_buf_init(&buf) != 0) {
+    curl_slist_free_all(headers);
+    return NULL;
+  }
+
+  set_common_opts(handle, o);
+  curl_easy_setopt(handle, CURLOPT_URL, url);
+  curl_easy_setopt(handle, CURLOPT_WRITEFUNCTION, mem_write_cb);
+  curl_easy_setopt(handle, CURLOPT_WRITEDATA, &buf);
+  curl_easy_setopt(handle, CURLOPT_HTTPHEADER, headers);
+  if (body) {
+    curl_easy_setopt(handle, CURLOPT_POST, 1L);
+    curl_easy_setopt(handle, CURLOPT_POSTFIELDS, body);
+    curl_easy_setopt(handle, CURLOPT_POSTFIELDSIZE_LARGE,
+                     (curl_off_t)strlen(body));
+  }
+
+  CURLcode rc = curl_easy_perform(handle);
+  long code = 0;
+  if (curl_easy_getinfo(handle, CURLINFO_RESPONSE_CODE, &code) != CURLE_OK)
+    code = 0;
+  if (o->status_out)
+    *o->status_out = (int)code;
+  curl_easy_reset(handle);
+  curl_slist_free_all(headers);
+
+  if (rc != CURLE_OK) {
+    free(buf.data);
+    return NULL;
+  }
+  return buf.data;
 }
 
 static char *http_get_memory_once(const char *url, const char *content_type,
                                   const HttpOpts *opts) {
-  if (!url)
-    return NULL;
-
   static const HttpOpts default_opts = {0};
-  const HttpOpts *o = opts ? opts : &default_opts;
-  if (o->header_count < 0 || o->header_count > HTTP_MAX_HEADERS)
-    return NULL;
-  if (o->status_out)
-    *o->status_out = 0;
-
-  HttpArgv a = {{0}, 0};
-  char ct_buf[300];
-  const char *ct_arg = NULL;
-  if (build_content_type(content_type, ct_buf, sizeof(ct_buf), &ct_arg) != 0)
-    return NULL;
-
-  HTTP_ARG(a, "curl", NULL);
-  HTTP_ARG(a, "-s", NULL);
-  if (!o->no_follow_redirects)
-    HTTP_ARG(a, "-L", NULL);
-
-  if (ct_arg) {
-    HTTP_ARG(a, "-H", NULL);
-    HTTP_ARG(a, ct_arg, NULL);
-  }
-  for (int i = 0; i < o->header_count; i++) {
-    if (!o->headers || !o->headers[i])
-      return NULL;
-    HTTP_ARG(a, "-H", NULL);
-    HTTP_ARG(a, o->headers[i], NULL);
-  }
-
-  char connect_buf[16];
-  char max_buf[16];
-  snprintf(connect_buf, sizeof(connect_buf), "%d", connect_timeout(o));
-  HTTP_ARG(a, "--connect-timeout", NULL);
-  HTTP_ARG(a, connect_buf, NULL);
-  if (o->max_time_sec > 0) {
-    snprintf(max_buf, sizeof(max_buf), "%d", o->max_time_sec);
-    HTTP_ARG(a, "--max-time", NULL);
-    HTTP_ARG(a, max_buf, NULL);
-  }
-
-  if (o->fail_on_http_error)
-    HTTP_ARG(a, "--fail", NULL);
-  if (o->show_error)
-    HTTP_ARG(a, "--show-error", NULL);
-  if (o->status_out) {
-    HTTP_ARG(a, "-w", NULL);
-    HTTP_ARG(a, HTTP_STATUS_FORMAT, NULL);
-  }
-
-  HTTP_ARG(a, url, NULL);
-  a.items[a.count] = NULL;
-  return run_curl_memory(a.items, o->status_out);
+  return memory_request(url, NULL, content_type,
+                        opts ? opts : &default_opts);
 }
 
 static char *http_post_memory_once(const char *url, const char *body,
                                    const char *content_type,
                                    const HttpOpts *opts) {
+  static const HttpOpts default_opts = {0};
   if (!url || !body)
     return NULL;
-
-  static const HttpOpts default_opts = {0};
-  const HttpOpts *o = opts ? opts : &default_opts;
-  if (o->header_count < 0 || o->header_count > HTTP_MAX_HEADERS)
-    return NULL;
-  if (o->status_out)
-    *o->status_out = 0;
-
-  HttpArgv a = {{0}, 0};
-  char ct_buf[300];
-  const char *ct_arg = NULL;
-  if (build_content_type(content_type, ct_buf, sizeof(ct_buf), &ct_arg) != 0)
-    return NULL;
-
-  HTTP_ARG(a, "curl", NULL);
-  HTTP_ARG(a, "-s", NULL);
-  if (!o->no_follow_redirects)
-    HTTP_ARG(a, "-L", NULL);
-
-  if (ct_arg) {
-    HTTP_ARG(a, "-H", NULL);
-    HTTP_ARG(a, ct_arg, NULL);
-  }
-  for (int i = 0; i < o->header_count; i++) {
-    if (!o->headers || !o->headers[i])
-      return NULL;
-    HTTP_ARG(a, "-H", NULL);
-    HTTP_ARG(a, o->headers[i], NULL);
-  }
-
-  char connect_buf[16];
-  char max_buf[16];
-  snprintf(connect_buf, sizeof(connect_buf), "%d", connect_timeout(o));
-  HTTP_ARG(a, "--connect-timeout", NULL);
-  HTTP_ARG(a, connect_buf, NULL);
-  if (o->max_time_sec > 0) {
-    snprintf(max_buf, sizeof(max_buf), "%d", o->max_time_sec);
-    HTTP_ARG(a, "--max-time", NULL);
-    HTTP_ARG(a, max_buf, NULL);
-  }
-
-  if (o->fail_on_http_error)
-    HTTP_ARG(a, "--fail", NULL);
-  if (o->show_error)
-    HTTP_ARG(a, "--show-error", NULL);
-  if (o->status_out) {
-    HTTP_ARG(a, "-w", NULL);
-    HTTP_ARG(a, HTTP_STATUS_FORMAT, NULL);
-  }
-
-  HTTP_ARG(a, "--data-raw", NULL);
-  HTTP_ARG(a, body, NULL);
-  HTTP_ARG(a, url, NULL);
-  a.items[a.count] = NULL;
-  return run_curl_memory(a.items, o->status_out);
+  return memory_request(url, body, content_type,
+                        opts ? opts : &default_opts);
 }
 
 static HttpResult http_download_file_once(const char *url, const char *dest,
                                           const HttpOpts *opts) {
+  static const HttpOpts default_opts = {0};
+  const HttpOpts *o = opts ? opts : &default_opts;
   if (!url || !dest)
     return HTTP_ERR;
   if (ensure_parent_dir(dest) != 0)
     return HTTP_ERR;
-
-  static const HttpOpts default_opts = {0};
-  const HttpOpts *o = opts ? opts : &default_opts;
+  if (!curl_init())
+    return HTTP_ERR;
   if (o->header_count < 0 || o->header_count > HTTP_MAX_HEADERS)
     return HTTP_ERR;
+  if (o->header_count > 0 && !o->headers)
+    return HTTP_ERR;
+  if (o->cancel && *o->cancel)
+    return HTTP_CANCELED;
 
-  HttpArgv a = {{0}, 0};
-  HTTP_ARG(a, "curl", HTTP_ERR);
-  if (!o->progress_bar)
-    HTTP_ARG(a, "-s", HTTP_ERR);
-  if (!o->no_follow_redirects)
-    HTTP_ARG(a, "-L", HTTP_ERR);
-  if (o->progress_bar)
-    HTTP_ARG(a, "-#", HTTP_ERR);
+  struct curl_slist *headers = NULL;
+  if (build_headers(NULL, o, &headers) != 0)
+    return HTTP_ERR;
 
-  for (int i = 0; i < o->header_count; i++) {
-    if (!o->headers || !o->headers[i])
-      return HTTP_ERR;
-    HTTP_ARG(a, "-H", HTTP_ERR);
-    HTTP_ARG(a, o->headers[i], HTTP_ERR);
+  FILE *fp = fopen(dest, "wb");
+  if (!fp) {
+    curl_slist_free_all(headers);
+    return HTTP_ERR;
   }
 
-  char connect_buf[16];
-  char max_buf[16];
-  snprintf(connect_buf, sizeof(connect_buf), "%d", connect_timeout(o));
-  HTTP_ARG(a, "--connect-timeout", HTTP_ERR);
-  HTTP_ARG(a, connect_buf, HTTP_ERR);
-  if (o->max_time_sec > 0) {
-    snprintf(max_buf, sizeof(max_buf), "%d", o->max_time_sec);
-    HTTP_ARG(a, "--max-time", HTTP_ERR);
-    HTTP_ARG(a, max_buf, HTTP_ERR);
+  FileSink sink = {fp, o->cancel};
+  CURL *handle = thread_handle();
+  if (!handle) {
+    fclose(fp);
+    remove(dest);
+    curl_slist_free_all(headers);
+    return HTTP_ERR;
   }
 
-  if (o->fail_on_http_error)
-    HTTP_ARG(a, "--fail", HTTP_ERR);
-  if (o->show_error)
-    HTTP_ARG(a, "--show-error", HTTP_ERR);
+  set_common_opts(handle, o);
+  curl_easy_setopt(handle, CURLOPT_URL, url);
+  curl_easy_setopt(handle, CURLOPT_WRITEFUNCTION, file_write_cb);
+  curl_easy_setopt(handle, CURLOPT_WRITEDATA, &sink);
+  curl_easy_setopt(handle, CURLOPT_HTTPHEADER, headers);
 
-  HTTP_ARG(a, "-o", HTTP_ERR);
-  HTTP_ARG(a, dest, HTTP_ERR);
-  HTTP_ARG(a, url, HTTP_ERR);
-  a.items[a.count] = NULL;
+  CURLcode rc = curl_easy_perform(handle);
+  curl_easy_reset(handle);
+  int close_rc = fclose(fp);
+  curl_slist_free_all(headers);
 
-  pid_t pid = fork();
-  if (pid < 0)
-    return HTTP_FORK_ERR;
-  if (pid == 0) {
-    execvp("curl", a.items);
-    _exit(127);
+  if (rc != CURLE_OK || close_rc != 0) {
+    remove(dest);
+    return (o->cancel && *o->cancel) ? HTTP_CANCELED : HTTP_ERR;
   }
-
-  return wait_for_download(pid, o->cancel);
+  return HTTP_OK;
 }
 
 char *http_url_encode(const char *s) {

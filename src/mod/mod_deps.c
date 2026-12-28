@@ -781,7 +781,6 @@ int download_all(const ModDepSet *set, const char *mods_dir,
   char dest[1280];
   HttpOpts opts = {0};
   opts.max_time_sec = 1200; // 大文件慢网络需要长时间；后续做成配置项
-  opts.progress_bar = 1;
 
   log_phase(LOG_INFO, "(1/%d) %s", total, main_filename);
   snprintf(dest, sizeof(dest), "%s/%s", mods_dir, main_filename);

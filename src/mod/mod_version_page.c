@@ -236,7 +236,6 @@ int aaction_install(ModVersionState *state, NewModState *NewModState) {
   // 无依赖：保持现状
   HttpOpts opts = {0};
   opts.max_time_sec = 1200; // 大文件慢网络需要长时间；后续做成配置项
-  opts.progress_bar = 1;
   log_task_open("Downloading " B("%s"), mv->filename);
   // 执行下载
   if (http_download_file(mv->download_url, dest, &opts) != HTTP_OK)

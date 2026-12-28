@@ -8,7 +8,7 @@ CFLAGS += -Wall -Wno-stringop-truncation \
           -Isrc -Isrc/account -Isrc/config -Isrc/version -Isrc/home -Isrc/mod
 # 默认带上 FULL RELRO；打包工具设置了 LDFLAGS 时以它为准
 LDFLAGS ?= -Wl,-z,relro,-z,now
-LIBS = -lncursesw -lcjson -lpthread
+LIBS = -lncursesw -lcjson -lcurl -lpthread
 TARGET = tmcl
 # 安装前缀：手动安装默认 /usr/local，打包时传 PREFIX=/usr
 PREFIX ?= /usr/local

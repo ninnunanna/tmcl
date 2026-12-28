@@ -25,25 +25,23 @@ static int g_task_done = 0; // 已完成条数，用于 (n/total) 计数
 static pthread_mutex_t g_mutex = PTHREAD_MUTEX_INITIALIZER;
 
 // dl_one 的返回码：0 成功，非 0 失败（retry_failed 依赖 != 0 判失败）
-enum { DL_OK = 0, DL_FAIL = 1, DL_CANCEL = 2, DL_FORK = 3, DL_WAIT = 4, DL_CORRUPT = 5 };
+enum { DL_OK = 0, DL_FAIL = 1, DL_CANCEL = 2, DL_CORRUPT = 3 };
 
 int dl_one(const char *url, const char *dest, const char *label) {
   (void)label;
   // 已取消 → 不启动新下载
   if (g_cancel) return DL_CANCEL;
 
-  // 创建父目录、fork/exec curl、waitpid 轮询都交给公共层
+  // 父目录创建、libcurl 传输和取消都由公共层处理
   HttpOpts opts = {0};
   opts.connect_timeout_sec = 15;
   opts.max_time_sec = 120;
   opts.fail_on_http_error = 1;
-  // 并行下载时 curl 的 stderr 会和别的线程日志交错，失败统一由调用方打 FAIL
+  // 并行下载失败统一由调用方打 FAIL，公共层不直接输出错误
   opts.cancel = &g_cancel;
 
   HttpResult r = http_download_file(url, dest, &opts);
   if (r == HTTP_CANCELED) return DL_CANCEL;
-  if (r == HTTP_FORK_ERR) return DL_FORK;
-  if (r == HTTP_WAIT_ERR) return DL_WAIT;
   if (r != HTTP_OK) return DL_FAIL;
 
   {
@@ -94,11 +92,7 @@ static void *dl_worker(void *arg) {
     pthread_mutex_unlock(&g_mutex);
 
     log_item(done, total, g_tasks[i].label, rc != DL_OK);
-    if (rc == DL_FORK)
-      log_phase(LOG_ERR, "ERROR: fork curl failed: %s", g_tasks[i].label);
-    else if (rc == DL_WAIT)
-      log_phase(LOG_ERR, "ERROR: wait curl failed: %s", g_tasks[i].label);
-    else if (rc == DL_CORRUPT)
+    if (rc == DL_CORRUPT)
       log_phase(LOG_ERR, "ERROR: corrupt jar: %s", g_tasks[i].label);
   }
   return NULL;
