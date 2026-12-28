@@ -39,18 +39,18 @@ Terminal Minecraft Launcher（TMCL）是一款轻量级、基于 TUI 的 Minecra
 - **GCC**（C 编译器）
 - **ncursesw** ——TUI 库
 - **cJSON** ——JSON 解析库
+- **libcurl** ——HTTP 客户端库
 - **pthread** ——多线程
 
 运行时需要：
 
-- **curl** ——全部 HTTP 请求都通过它完成
 - **unzip** ——解压 Forge / NeoForge 安装包
 - **Java** ——TMCL不需要，运行游戏所需，需自行安装；可在 Config 页手动指定
 
 Debian / Ubuntu:
 
 ```bash
-sudo apt install gcc libncurses-dev libcjson-dev curl unzip
+sudo apt install gcc libncurses-dev libcjson-dev libcurl4-openssl-dev unzip
 ```
 
 Arch Linux:

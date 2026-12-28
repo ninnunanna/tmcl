@@ -1,14 +1,15 @@
 # 依赖、外部命令与 HTTP 层
 
-> 状态：**已实施**（2026-11-28，随 docs 目录拆分）。
+> 状态：**已实施**（2026-11-28 随 docs 目录拆分；2026-12-28 迁移 libcurl）。
 
 ## 构建依赖
 
-`gcc`、ncursesw、cjson、pthread。Makefile 只链接 `-lncursesw -lcjson -lpthread`，
-**不链接 libcurl**。
+`gcc`、ncursesw、cjson、libcurl、pthread。Makefile 链接
+`-lncursesw -lcjson -lcurl -lpthread`。
 
 ```bash
-sudo apt install gcc libncurses-dev libcjson-dev curl unzip
+sudo apt install gcc libncurses-dev libcjson-dev libcurl4-openssl-dev unzip
+sudo pacman -S gcc ncurses cjson curl unzip
 ```
 
 ## 运行时外部命令
@@ -17,18 +18,19 @@ sudo apt install gcc libncurses-dev libcjson-dev curl unzip
 
 | 命令 | 用途 |
 |------|------|
-| `curl` | 全部 HTTP 请求（统一走 `src/common/http.c`） |
 | `unzip` | 解 Forge 安装包（`install_profile.json` 等） |
 | `java` | 跑 Forge/NeoForge processors |
 
 ## HTTP 与 JSON 层
 
-加网络功能时**不要**引入 libcurl：
+网络请求统一走 `src/common/http.h`（libcurl 实现），调用点不要直接调用 libcurl：
 
-- 网络请求走 `src/common/http.h`：`http_get_memory()` / `http_post_memory()` 读响应体，
-  `http_download_file()` 落盘。
+- `http_get_memory()` / `http_post_memory()` 读取响应体，`http_download_file()` 落盘。
+- 内存请求传输失败返回 NULL；`status_out` 非 NULL 时写入 HTTP 状态码（0 表示网络层失败）。
+- 下载失败或取消会删除目标半成品；取消由写回调与进度回调检查 `cancel`，无数据流动时最迟约 1 秒响应。
 - JSON 文件读写走 `src/common/json.h`：`json_read_file()` / `json_write_file()`。
-- 未显式指定时 connect timeout 默认 15s（`src/common/http.h:18`）。
+- 未显式指定时 connect timeout 默认 15s（`src/common/http.h:16`）。
+- 每个线程复用一个 easy handle（`curl_easy_reset()` 保留连接/DNS/TLS 缓存），进程内再用 `CURLSH` 共享 DNS 与 TLS session；若以后安装下载线程数成为瓶颈，library/assets 批量下载再改用 libcurl multi。
 
 ## BMCLAPI 镜像
 

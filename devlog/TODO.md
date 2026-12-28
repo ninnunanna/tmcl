@@ -1,5 +1,22 @@
 # TODO — 开发待办
 
+## libcurl 替换外部 curl（2026-12-28，已实施）
+
+设计：`superpowers/specs/2026-12-28-libcurl-http-design.md`（已实施）；
+实施计划：`superpowers/plans/2026-12-28-libcurl-http.md`。分支 `refactor/libcurl-http`。
+
+- [x] `src/common/http.c`：libcurl easy handle 重写，删除 fork/exec 外部 curl
+- [x] 调用方：`install_fetch.c` 清理 FORK/WAIT 结果码与日志；
+      `mod_deps.c` / `mod_version_page.c` 删除 `progress_bar`
+- [x] `Makefile`：链接 `-lcurl`
+- [x] 性能：线程局部 easy handle 复用、进程共享 DNS/SSL session 缓存、
+      内存请求启用压缩、下载 64 KiB 缓冲
+- [x] 验证：`make clean && make` 0 warning；`superpowers/tmp/run_http_tests.sh`
+      全模式 PASS、10 轮 threads/cancel、bench 32×200 约 35.6ms / 32 连接
+- [ ] 模组下载进度条用 `CURLOPT_XFERINFOFUNCTION` 回调恢复
+      （`mod_deps.c` / `mod_version_page.c`）
+- 未来若安装下载线程数成为瓶颈，再把 library/assets 批量下载改为 libcurl multi（方案 B）。
+
 ## incompatible 依赖误报冲突修复（2026-12-20，已实施）
 
 背景：Modrinth `incompatible` 只是"不要和它一起用"的声明；LambDynamicLights

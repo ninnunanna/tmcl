@@ -17,9 +17,9 @@ C + ncursesw 写的 TUI Minecraft Java 版启动器，GPLv3。
 
 ## 依赖
 
-构建需要 `gcc`、ncursesw、cjson、pthread；Makefile 只链 `-lncursesw -lcjson -lpthread`，**不链接 libcurl**。运行时外部命令：`curl`（全部 HTTP）、`unzip`（解 Forge 包）、`java`（跑 Forge/NeoForge processors）。安装步骤、外部命令与 HTTP/JSON 层细节见 `docs/specs/dependencies.md`。
+构建需要 `gcc`、ncursesw、cjson、libcurl、pthread；Makefile 链接 `-lncursesw -lcjson -lcurl -lpthread`。运行时外部命令：`unzip`（解 Forge 包）、`java`（跑 Forge/NeoForge processors）。安装步骤、外部命令与 HTTP/JSON 层细节见 `docs/specs/dependencies.md`。
 
-→ 加网络功能时**不要**引入 libcurl，统一走 `src/common/http.h`（`http_get_memory` / `http_post_memory` / `http_download_file`），JSON 文件走 `src/common/json.h`；`download_source=BMCLAPI` 时的镜像映射由 HTTP 层透明处理（`src/common/mirror.c`，命中映射只走镜像、不回退官方），调用点无需关心。
+→ 加网络功能统一走 `src/common/http.h`（libcurl 实现：`http_get_memory` / `http_post_memory` / `http_download_file`），调用点不直接调用 libcurl；JSON 文件走 `src/common/json.h`；`download_source=BMCLAPI` 时的镜像映射由 HTTP 层透明处理（`src/common/mirror.c`，命中映射只走镜像、不回退官方），调用点无需关心。
 
 ## 目录结构
 
@@ -27,7 +27,7 @@ C + ncursesw 写的 TUI Minecraft Java 版启动器，GPLv3。
 src/
 ├── main.c              # 入口：ncurses 初始化、4 页导航与大循环
 ├── common/
-│   ├── http.c,h        # 公共 HTTP：fork/exec curl、内存响应/文件下载、取消
+│   ├── http.c,h        # 公共 HTTP：libcurl easy handle、线程局部句柄复用、共享 DNS/TLS 缓存、取消
 │   ├── mirror.c,h      # BMCLAPI 镜像：URL 映射与开关（选中后只走镜像）
 │   ├── json.c,h        # JSON 文件读写（json_read_file / json_write_file）
 │   ├── log.c,h         # CLI 输出：>>> / ==> /  -> 三级结构、颜色、加粗、线程安全
@@ -143,7 +143,7 @@ build/                  # .o 产物，目录结构与 src/ 对应
 
 Forge/NeoForge 现代版：`unzip` 取 `install_profile.json` → 跑 processors（fork/exec java，processor classpath 32768 字节）→ 合并 versionInfo。旧版 Forge（1.7.10–1.12.2）：`do_legacy_forge_install`，launchwrapper 体系，无 processors。
 
-SIGINT 取消靠全局 `g_cancel`，每 100 ms 轮询，kill 当前 curl/子进程并跳过剩余任务。
+SIGINT 取消靠全局 `g_cancel`，下载线程每 100 ms 轮询；libcurl 写/进度回调中止当前传输并跳过剩余任务。
 
 改安装逻辑前要知道的细节：
 

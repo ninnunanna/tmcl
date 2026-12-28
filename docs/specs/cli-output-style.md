@@ -256,7 +256,7 @@ log_step(LOG_ERR, "ERROR: %d file(s) failed to download", n);
 - 不引入日志文件、日志轮转、时间戳。
 - 不追求 100% 可机读（这是给人看的过程日志）。
 - 不修改 CurseForge/Modrinth 的 API 请求与缓存（`/tmp` 那套）。
-- **不管外部子进程的输出**：`curl`、`unzip`、java processors 都继承父进程的
+- **不管外部子进程的输出**：`unzip`、java processors 都继承父进程的
   stdout/stderr，它们自己往终端写的东西不受本规范控制。想让 `> log.txt` 完全干净
   得另加子进程重定向开关，那是独立的一项工作。
 

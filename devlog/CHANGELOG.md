@@ -1,5 +1,36 @@
 # TMCL 开发日志
 
+## 2026-12-28 — feat: 引入 libcurl 替换外部 curl 并优化 HTTP 层
+
+### 背景
+HTTP 请求此前由 `src/common/http.c` fork/exec 外部 `curl` 完成，每次请求都
+启动新进程、建立新连接；引入 libcurl 可去掉运行时 `curl` 依赖，并在进程内
+复用连接、DNS 与 TLS 会话，减少安装大量库与资源时的握手和进程开销。
+
+### 变更
+- ✅ `src/common/http.c`：以 libcurl easy handle 重写 HTTP 层，删除 fork/exec
+  与状态标记解析；`curl_easy_reset()` 复用线程局部句柄，进程内 `CURLSH` 共享
+  DNS 与 TLS session；内存请求自动协商并解压响应，下载使用 64 KiB 缓冲。
+- ✅ `src/common/http.h` 与调用方：删除 `progress_bar`/`show_error` 和
+  `HTTP_FORK_ERR`/`HTTP_WAIT_ERR`；内存请求失败统一返回 NULL，下载失败或
+  取消会删除半成品目标文件；`install_fetch.c` 清理旧 fork/exec 日志与结果码。
+- ✅ `Makefile`：链接 `-lcurl`，运行时依赖不再包含 `curl`。
+- ✅ 文档同步：`AGENTS.md`、`docs/specs/dependencies.md`、中英文 README、
+  `docs/specs/cli-output-style.md`。
+
+### 验证
+- `make clean && make` 0 warning。
+- 本地临时 harness（`superpowers/tmp/run_http_tests.sh`）的 basic、redirect、
+  fail、download、cancel、keepalive、threads、gzip 全部 PASS；10 轮
+  threads/cancel 并发与取消循环通过。
+- 基准 32 线程 × 200 个 128 KiB 文件：新实现约 35.6ms、32 次连接；旧实现
+  同条件约 255.9ms、201 次连接（测试服务器 backlog 调至 128 后重测）。
+
+### 已知行为变化
+- 模组主下载与依赖下载的进度条暂时移除，后续用 libcurl 进度回调恢复。
+- 内存请求连不上等传输失败返回 NULL（不再返回空串）；下载失败/取消会清理
+  半成品文件；无数据流动时的取消最迟约 1 秒响应。
+
 ## 2026-12-20 — fix: incompatible 声明只对实际存在的模组报冲突
 
 ### 背景

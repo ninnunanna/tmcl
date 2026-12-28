@@ -40,18 +40,18 @@ Build dependencies:
 - **GCC** (C compiler)
 - **ncursesw** — TUI library
 - **cJSON** — JSON parsing library
+- **libcurl** — HTTP client library
 - **pthread** — multi-threading
 
 Runtime requirements:
 
-- **curl** — every HTTP request goes through it
 - **unzip** — extracts Forge / NeoForge installers
 - **Java** — not required by TMCL itself, but needed to run the game; install it yourself (it can also be set manually on the Config page)
 
 Debian / Ubuntu:
 
 ```bash
-sudo apt install gcc libncurses-dev libcjson-dev curl unzip
+sudo apt install gcc libncurses-dev libcjson-dev libcurl4-openssl-dev unzip
 ```
 
 Arch Linux:
