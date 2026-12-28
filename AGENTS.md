@@ -10,7 +10,6 @@ C + ncursesw 写的 TUI Minecraft Java 版启动器，GPLv3。
 | `make` | 编译，产出 `tmcl` |
 | `make clean && make` | 结构变更（改头文件、加删文件）后完整重编 |
 | `./tmcl` | 运行，需支持 ncurses 的终端 |
-| `make install` / `make uninstall` | 装到 / 卸自 `/usr/local/bin` |
 
 - 编译选项 `-Wall`，**要求 0 warning**。
 - **没有测试套件**。验证方式：`make clean && make` 干净编译 + 跑 `./tmcl` 手动走一遍改动涉及的页面路径（含改配置后重启读回）。
@@ -69,7 +68,7 @@ build/                  # .o 产物，目录结构与 src/ 对应
 | `<game_dir>/versions/<name>/tmcl.json` | 版本级配置覆盖 |
 | `<game_dir>/versions/<name>/natives*/` | 解压出的原生库 |
 | `<game_dir>/mods/` 或 `<game_dir>/versions/<name>/mods/` | 模组目录，取决于 `isolate` |
-| `/tmp/tmcl_*_result.json` | 模组 API 响应缓存；`/tmp/mod_idx` 是调试残留 |
+| `/tmp/tmcl_*_result.json` | 模组 API 响应缓存 |
 
 ## 页面与按键
 
@@ -194,15 +193,11 @@ void xxx_page(int ch, int *middlep, XxxState *state) {
 
 弹出选择器（`pick_*` 系列全是这个形状）：`while (1)` + 内部 `getch()`，Enter 确认、`q` 恢复原值返回。
 
-## 已知缺口（动手前先看）
+## 已知缺口
 
 - **quilt 不可达**：`modloader_color` 有 quilt 配色，但安装器与 `init_versions` 都不认 quilt，它只作为模组筛选器存在。
 - **`[p]in` 只能设置不能取消**：`pin_version` 直接写 `items[9]`，没有切换逻辑。
-- `config.c` 里 `game_dir` 输入后调的是 `remove_trailing_slash("input")`（字面量），应传变量 `input`。
-- `config.c` 把 `h`/`l`/Enter 的 `case` 标签嵌在 `r` 分支的 `if` 体内（能跑，改这段时别被绕进去）。
-- `version.c` 的 `mod()` 在索引非法时会 `system()` 写 `/tmp/mod_idx`（调试残留）。
 - **无 i18n**：所有界面文案是英文硬编码在 C 字符串里，注释才是中文；本地化（中文本地化）在 `devlog/TODO.md` 待排期。
-- 版本级 `memory` 的 UI 已校验（512–32768 / `auto` / `global`），但 `begin_version` 仍用 `atoi()` 读 JSON：手改成 `abc` 会得到 `-Xmx0m`。全局 `memory` 只有 `strtol` 纯数字校验，没有上下限。
 
 ## 文档
 
@@ -236,7 +231,7 @@ void xxx_page(int ch, int *middlep, XxxState *state) {
 
 1. **讨论** — 用中文谈需求、方案与优先级，有分歧先对齐再动手。
 2. **写计划** — 计划落到 `devlog/TODO.md`，写成可勾选清单，注明要改的文件与验证方式。
-3. **实现** — 小步修改，每步 `make` 验证。
+3. **实现** — 小步修改。
 4. **验证** — `make clean && make` 0 warning，再跑 `./tmcl` 走一遍受影响路径。
 5. **记录** — 完成的工作写进 `devlog/CHANGELOG.md`。
 
@@ -244,8 +239,8 @@ void xxx_page(int ch, int *middlep, XxxState *state) {
 
 - **不要自行 commit/push** 主分支，等用户明确指示；用户审查后才合并。
 - 前缀：`feat:` / `fix:` / `refactor:` / `docs:`；摘要行 ≤72 字符，正文说明改了什么、为什么。
-- 功能在特性分支开发（如 `forge/neoforge`），稳定后合入 `main`。
 - 在修重大 bug 或开发新特性时，可以自行创建新分支，在新分支中可以自行 commit ，但是不能 push 或合并到主分支。用户审查后合并。
+- 功能在特性分支开发（如 `forge/neoforge`），稳定后合入 `main`。
 - 许可证 GPLv3，所有贡献必须保持 GPL 兼容。
 
 ## 其他

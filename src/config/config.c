@@ -181,28 +181,27 @@ void config_page(int ch, int *middlep, ConfigState *state) {
     }
     break;
   case 'r': // 修改配置
-    if (state->selected_item >= 0 && state->selected_item < state->item_count) {
+    if (state->selected_item >= 0 && state->selected_item < state->item_count)
+      reset_config(state);
+    break;
+  case 'h':
+  case KEY_LEFT:
+    *middlep = (*middlep + 1) % 2; // 循环向左（2个操作）
+    break;
+  case 'l':
+  case KEY_RIGHT:
+    *middlep = (*middlep + 1) % 2; // 循环向右（2个操作）
+    break;
+  case '\n':
+    switch (*middlep) {
+    case 0:
+      change_config(state);
+      break;
+    case 1:
       reset_config(state);
       break;
-    case 'h':
-    case KEY_LEFT:
-      *middlep = (*middlep + 1) % 2; // 循环向左（2个操作）
-      break;
-    case 'l':
-    case KEY_RIGHT:
-      *middlep = (*middlep + 1) % 2; // 循环向右（2个操作）
-      break;
-    case '\n':
-      switch (*middlep) {
-      case 0:
-        change_config(state);
-        break;
-      case 1:
-        reset_config(state);
-        break;
-      }
-      break;
     }
+    break;
   }
 
   mvprintw(2, 3, "Key              Value");
@@ -298,7 +297,13 @@ int config_get_memory_mb(ConfigState *state) {
     return mb;
   }
   int mb = atoi(val);
-  return mb > 0 ? mb : 2048;
+  if (mb <= 0)
+    return 2048;
+  if (mb < 512)
+    mb = 512;
+  if (mb > 32768)
+    mb = 32768;
+  return mb;
 }
 
 // 向列表追加一个 java 路径（realpath 解析软链接去重），成功返回 1
@@ -619,7 +624,7 @@ void change_config(ConfigState *state) {
     clear();
     mvprintw(3, 2, "Change config: %s", state->items[idx].key);
     mvprintw(5, 2, "Current config: %s", state->items[idx].value);
-    mvprintw(9, 2, "Enter number or 'auto' (empty to cancel)");
+    mvprintw(9, 2, "Enter number (512-32768) or 'auto' (empty to cancel)");
     mvprintw(7, 2, "Enter new config: ");
 
     char input[64];
@@ -629,17 +634,21 @@ void change_config(ConfigState *state) {
         int mb = detect_memory_mb();
         snprintf(state->items[idx].value, sizeof(state->items[idx].value),
                  "auto(%d)", mb);
+        config_write(state);
       } else {
-        // 验证是否为纯数字
+        // 验证是否为 512–32768 的纯数字
         char *end;
         long val = strtol(input, &end, 10);
-        if (*end == '\0' && val > 0) {
+        if (*end == '\0' && val >= 512 && val <= 32768) {
           snprintf(state->items[idx].value, sizeof(state->items[idx].value),
                    "%ld", val);
+          config_write(state);
+        } else {
+          // 无效输入 → 保持原值并提示
+          mvprintw(11, 2, "Invalid value: enter MB between 512 and 32768");
+          getch();
         }
-        // 无效输入 → 不更新，保持原值
       }
-      config_write(state);
     }
     noecho();
     curs_set(0);
@@ -778,8 +787,9 @@ void change_config(ConfigState *state) {
     getnstr(input, sizeof(input) - 1);
     if (strcmp(input, "") != 0) {
       if (strcmp(key, "game_dir") == 0)
-        remove_trailing_slash("input");
-      strcpy(state->items[idx].value, input);
+        remove_trailing_slash(input);
+      snprintf(state->items[idx].value, sizeof(state->items[idx].value), "%s",
+               input);
       config_write(state);
     }
     noecho();

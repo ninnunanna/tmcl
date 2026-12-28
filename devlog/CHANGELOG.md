@@ -1,5 +1,52 @@
 # TMCL 开发日志
 
+## 2026-12-28 — fix: 补全 memory 参数的上下限校验
+
+### 背景
+`begin_version` 用 `atoi()` 读取版本级 `memory_override`，手改 JSON 成
+`abc` 会得到 `-Xmx0m`；全局 `memory` 配置页只校验纯数字、没有上下限，
+`config_get_memory_mb()` 也没有 clamp。
+
+### 变更
+- ✅ `src/version/version.c`：`memory_override` 改用 `strtol` 校验
+  512–32768，非法或越界回退全局 `config_get_memory_mb()`。
+- ✅ `src/config/config.c`：全局配置页限制 512–32768，非法时保持原值并提示；
+  `config_get_memory_mb()` 对纯数字结果 clamp 到 512–32768。
+- ✅ 同步 `AGENTS.md` 已知缺口与 `docs/features/version-config.md`。
+
+### 验证
+- `make clean && make` 0 warning。
+
+## 2026-12-28 — refactor: 整理 config_page 的 case 结构并移除 mod() 调试残留
+
+### 背景
+`config.c` 把 `h`/`l`/Enter 的 `case` 嵌在 `r` 分支的 `if` 体内，可读性差；
+`version.c` 的 `mod()` 在索引非法时会 `system()` 写 `/tmp/mod_idx`，属于
+调试残留。
+
+### 变更
+- ✅ `src/config/config.c`：三个 `case` 移到 `if` 外，与外层 `switch(ch)`
+  同级，行为不变。
+- ✅ `src/version/version.c`：删除调试块，索引非法时直接 `return`。
+
+### 验证
+- `make clean && make` 0 warning。
+
+## 2026-12-28 — fix: 修复 game_dir 末尾斜杠未去除与配置值写入溢出
+
+### 背景
+`change_config` 的自由文本分支（`game_dir` / `jvm_args`）把字面量 `"input"`
+传给 `remove_trailing_slash`，实际输入的末尾 `/` 不会被去掉；同时
+`input[1024]` 用 `strcpy` 写入只有 128 字节的 `ConfigItem.value`，输入较长
+路径会越界。
+
+### 变更
+- ✅ `src/config/config.c`：改传变量 `input`；写入改为
+  `snprintf(state->items[idx].value, sizeof(...), "%s", input)`。
+
+### 验证
+- `make clean && make` 0 warning。
+
 ## 2026-12-28 — fix: Makefile 自动生成头文件依赖，修复空 --uuid 崩溃
 
 ### 背景

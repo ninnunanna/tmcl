@@ -36,7 +36,7 @@ Terminal Minecraft Launcher（TMCL）是一款轻量级、基于 TUI 的 Minecra
 
 构建依赖：
 
-- **GCC**（C 编译器）
+- **GCC** ——C 编译器
 - **ncursesw** ——TUI 库
 - **cJSON** ——JSON 解析库
 - **libcurl** ——HTTP 客户端库
@@ -98,19 +98,6 @@ makepkg -si                 # 构建并安装到 /usr/bin/tmcl
 | `accounts.json` | 账户列表（含明文访问令牌，请注意权限） |
 | `authlib-injector.jar` | LittleSkin / 自定义验证服务的登录组件缓存 |
 
-### 微软登录常见错误
-
-微软登录失败时，TMCL 会用整屏错误页显示可操作提示，以及微软返回的 `error` 和
-`error_description`。常见情况：
-
-- `expired_token` / `bad_verification_code`：设备码过期或输入有误，请在 Account
-  页重新开始登录。
-- `authorization_declined`：授权请求被拒绝，请重新开始并批准授权。
-- `invalid_grant`：授权已失效，请重新开始登录。
-- 网络错误：检查网络连接后重试。
-
-这些错误只表示本次登录需要重新开始，并不要求修改账户安全设置（例如开启两步验证）。
-
 ## 参与贡献
 
 - 在 [Codeberg](https://codeberg.org/ninnu/tmcl) 上提交 Issue 报告 Bug 或功能请求
@@ -139,7 +126,7 @@ TMCL 用户必须自行确保其游戏来源的合法性。
 
 #### 贡献者
 
-目前 TMCL 的唯一贡献者是 ninnu，一位自由软件爱好者。
+TMCL 的作者 ninnu，一位自由软件爱好者。
 项目启动时，作者还只是一名高中生，编程经验有限、空闲时间不多——请多包涵。
 我们也欢迎你的加入。
 

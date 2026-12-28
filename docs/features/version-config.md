@@ -68,7 +68,7 @@
 | `"auto"` | 重新检测（等于全局 auto 的行为） |
 | 纯十进制数字 | 直接作为 MB 数 |
 
-- 版本级只接受 512–32768，UI 会校验（见下）。
+- 版本级只接受 512–32768，UI 会校验（见下）；启动时 `begin_version` 也按同一范围校验，非法或越界时回退全局 `config_get_memory_mb()`。
 - `"auto"` 走 `config_get_memory_mb()`：`/proc/meminfo` 的 `MemAvailable` × 0.70，夹在 512–32768，失败回退 2048。
 - 全局 `auto` 检测出来后会**回写**成 `auto(<MB>)` 显示在配置页。
 - 最终拼成 `-Xmx<N>m`。
@@ -154,8 +154,9 @@ Version Config: 1.20.1-forge
 
 ## 校验规则汇总
 
-- 只有 UI 层校验 Memory；**启动时 `begin_version` 用的是 `atoi()`**，
-  手改 JSON 成 `abc` 会得到 `-Xmx0m`（`src/version/version.c:680`）。
+- Memory 在 UI 与启动时都校验：版本级仅接受 512–32768 的纯数字（或
+  `auto` / 空串继承），非法或越界回退全局；全局配置页同样限制
+  512–32768，`config_get_memory_mb()` 对纯数字结果再做一次 clamp。
 - `java_path` 写入时不校验文件是否存在、是否可执行——只有配置页的"用户添加"
   路径会校验 `access(X_OK)` 并 `realpath` 去重。
 - 超过 255 字符的 java 路径在写入 `java_override[256]` 时会被截断。

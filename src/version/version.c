@@ -705,8 +705,14 @@ void begin_version(VersionState *state, ConfigState *ConfigState) {
   if (state->versions[idx].memory_override[0]) {
     if (strcmp(state->versions[idx].memory_override, "auto") == 0)
       mem_mb = config_get_memory_mb(ConfigState);
-    else
-      mem_mb = atoi(state->versions[idx].memory_override);
+    else {
+      char *end;
+      long mb = strtol(state->versions[idx].memory_override, &end, 10);
+      if (*end == '\0' && mb >= 512 && mb <= 32768)
+        mem_mb = (int)mb;
+      else
+        mem_mb = config_get_memory_mb(ConfigState);
+    }
   } else {
     mem_mb = config_get_memory_mb(ConfigState);
   }
@@ -938,15 +944,8 @@ void pin_version(VersionState *state, ConfigState *ConfigState) {
 // mod函数 — 打开模组列表
 void mod(VersionState *state, ConfigState *ConfigState) {
   int index = state->selected_version;
-  if (index < 0 || index >= state->version_count) {
-    {
-      char t[64];
-      snprintf(t, sizeof(t), "echo idx=%d cnt=%d > /tmp/mod_idx", index,
-               state->version_count);
-      system(t);
-    }
+  if (index < 0 || index >= state->version_count)
     return;
-  }
 
   snprintf(state->selected_version_dir, sizeof(state->selected_version_dir),
            "%s/versions/%s", ConfigState->items[2].value,

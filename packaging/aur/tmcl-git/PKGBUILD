@@ -8,9 +8,8 @@ arch=('x86_64' 'aarch64')
 url='https://codeberg.org/ninnu/tmcl'
 license=('GPL-3.0-or-later')
 depends=('ncurses' 'cjson' 'curl')
-makedepends=('git' 'gcc' 'make')
-optdepends=('unzip: extract Forge/NeoForge installers'
-            'jre-openjdk: run the game (any suitable Java runtime)')
+makedepends=('git' 'gcc' 'make' 'unzip')
+optdepends=('jre-openjdk: run the game (any suitable Java runtime)')
 provides=('tmcl')
 conflicts=('tmcl')
 source=("$pkgname::git+$url.git")

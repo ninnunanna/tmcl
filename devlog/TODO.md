@@ -1,5 +1,30 @@
 # TODO — 开发待办
 
+## memory 校验补全（2026-12-28，已实施）
+
+- [x] `src/version/version.c`：`begin_version` 读取版本级 `memory_override`
+      改为 `strtol` + 512–32768 校验，非法回退全局
+- [x] `src/config/config.c`：全局配置页 `memory` 输入限制 512–32768，非法保持
+      原值并提示；`config_get_memory_mb()` 对纯数字结果 clamp 到 512–32768
+- [x] 验证：`make clean && make` 0 warning
+
+## 已知缺口清理：config.c 嵌套 case 与 version.c 调试残留（2026-12-28，已实施）
+
+- [x] `src/config/config.c`：把 `h`/`l`/Enter 的 `case` 移出 `r` 分支的
+      `if` 体，与外层 `switch(ch)` 同级
+- [x] `src/version/version.c`：`mod()` 索引非法时删掉写 `/tmp/mod_idx`
+      的 `system()` 调试块，直接 `return`
+- [x] 验证：`make clean && make` 0 warning
+
+## config.c 自由文本输入修复（2026-12-28，已实施）
+
+背景：`game_dir` 输入后调的是 `remove_trailing_slash("input")`（字面量），
+末尾 `/` 不会被去掉；且 `input[1024]` 用 `strcpy` 写入 128 字节的
+`ConfigItem.value` 存在溢出风险。
+
+- [x] `src/config/config.c`：改传变量 `input`，写入改为 `snprintf` 按容量截断
+- [x] 验证：`make clean && make` 0 warning
+
 ## libcurl 替换外部 curl（2026-12-28，已实施）
 
 设计：`superpowers/specs/2026-12-28-libcurl-http-design.md`（已实施）；

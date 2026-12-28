@@ -100,22 +100,6 @@ Configuration and account data are stored in `~/.tmcl/`:
 | `accounts.json` | account list (contains plaintext access tokens; mind the permissions) |
 | `authlib-injector.jar` | cached login component for LittleSkin / custom Yggdrasil servers |
 
-### Microsoft login errors
-
-If Microsoft login fails, TMCL shows a full-screen error page with the
-actionable hint plus Microsoft's `error` and `error_description`. Common cases:
-
-- `expired_token` / `bad_verification_code`: the device code expired or was
-  entered incorrectly; start the login again from the Account page.
-- `authorization_declined`: the authorization request was declined; start again
-  and approve it.
-- `invalid_grant`: the authorization is no longer valid; start the login again.
-- Network errors: check your connection and retry.
-
-These errors mean the login attempt needs to be restarted; they do not ask you
-to change your account security settings such as enabling two-factor
-authentication.
-
 ## Contributing
 
 - File an issue on [Codeberg](https://codeberg.org/ninnu/tmcl) to report bugs or request features

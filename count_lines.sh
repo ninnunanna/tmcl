@@ -2,7 +2,7 @@
 # count_lines.sh — 统计项目中的代码行数
 # 默认扫描当前目录，也可指定目录：./count_lines.sh /path/to/project
 
-PROJECT_DIR="${1:-.}"
+PROJECT_DIR="${1:-.}/src"
 
 # 需要统计的文件名模式（可根据实际项目调整）
 PATTERNS=(
