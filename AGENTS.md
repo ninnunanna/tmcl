@@ -130,7 +130,7 @@ build/                  # .o 产物，目录结构与 src/ 对应
 
 ### 启动（`begin_version`）
 
-写 `last_play` → `endwin()` → `classpath_from_json()`（16384 字节静态 buffer，支持 `inheritsFrom` 继承链）→ 读子/父 JSON 决定 `mainClass`、`assetIndex` → 定 `gdir`（`isolate=no` 用 game_dir，否则版本目录）→ 找 `natives*` 子目录（回退 `versions/<name>/natives`）→ 刷账户 token → 离线皮肤 `-Dcustomskinloader.skinPath` → authlib-injector（仅 littleskin/third_party，缺 jar 时从 authlib-injector.yushi.moe 下载，`-cp` 之前注入）→ `-Xmx` → Java → JSON 里的 `arguments.jvm`（`sub_arg()` 替换 `${...}` 占位符）→ 版本级 `jvm_args` → `-cp <classpath>` → mainClass → 游戏参数（`arguments.game`，旧格式走 `minecraftArguments`）。
+写 `last_play` → `endwin()` → `classpath_from_json()`（16384 字节静态 buffer，支持 `inheritsFrom` 继承链）→ 读子/父 JSON 决定 `mainClass`、`assetIndex` → 定 `gdir`（`isolate=no` 用 game_dir，否则版本目录）→ 找 `natives*` 子目录（回退 `versions/<name>/natives`）→ 刷账户 token → 离线皮肤 `-Dcustomskinloader.skinPath` → authlib-injector（仅 littleskin/third_party；缓存须通过 PK 头 + ZIP 结束标记校验，缺失或无效时从 authlib-injector.yushi.moe 下载并复检，失败报错并中止启动，成功则在 `-cp` 之前注入 `-javaagent:<jar>=<auth_server>` 与 `-Dauthlibinjector.side=client`）→ `-Xmx` → Java → JSON 里的 `arguments.jvm`（`sub_arg()` 替换 `${...}` 占位符）→ 版本级 `jvm_args` → `-cp <classpath>` → mainClass → 游戏参数（`arguments.game`，旧格式走 `minecraftArguments`）。
 
 `args[300]` 与 `tofree[300]` 是硬上限：新增参数必须同时登记进 `tofree`，否则泄漏；接近上限处要判 `ac < 300 - n`。
 
@@ -162,6 +162,8 @@ SIGINT 取消靠全局 `g_cancel`，下载线程每 100 ms 轮询；libcurl 写/
 ### 账户
 
 四种 `type`：`microsoft` / `offline` / `littleskin` / `third_party`（自定义 Yggdrasil）；启动前统一 `account_refresh_token()` 刷新 token。登录链（MS device code→XBL→XSTS→profile、离线 UUID v3、Yggdrasil authenticate + 多角色）与 `accounts.json` 格式见 `docs/specs/account-system.md`。
+
+离线皮肤弹窗（Account 页 `s`）：留空回车清空 `skin_path`，Esc/Ctrl-C 取消并保持当前值；非空路径须为存在、可读的 64x64 PNG，校验失败时显示错误并留在弹窗重新输入。
 
 ### ncurses 生命周期
 

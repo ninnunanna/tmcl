@@ -564,6 +564,24 @@ static int find_java_for_version(int major, char *out, size_t out_size) {
   return 0;
 }
 
+// 校验 JAR 文件结构：PK 头 + ZIP 中央目录结束标记
+static int valid_jar_file(const char *path) {
+  FILE *fp = fopen(path, "rb");
+  if (!fp)
+    return 0;
+  unsigned char magic[2];
+  int valid = 0;
+  if (fread(magic, 1, 2, fp) == 2 && magic[0] == 'P' && magic[1] == 'K' &&
+      fseek(fp, -22, SEEK_END) == 0) {
+    unsigned char end[4];
+    if (fread(end, 1, 4, fp) == 4 && end[0] == 0x50 && end[1] == 0x4b &&
+        end[2] == 0x05 && end[3] == 0x06)
+      valid = 1;
+  }
+  fclose(fp);
+  return valid;
+}
+
 // ======================== 启动版本函数 ========================
 void begin_version(VersionState *state, ConfigState *ConfigState) {
   int idx = state->selected_version;
@@ -687,37 +705,68 @@ void begin_version(VersionState *state, ConfigState *ConfigState) {
     // 检查是否已有有效的 authlib-injector.jar
     int need_dl = 1;
     if (access(injector_path, F_OK) == 0) {
-      FILE *test = fopen(injector_path, "rb");
-      if (test) {
-        unsigned char magic[2];
-        if (fread(magic, 1, 2, test) == 2 && magic[0] == 'P' &&
-            magic[1] == 'K') {
-          need_dl = 0; // 有效 jar
-        }
-        fclose(test);
-      }
-      if (need_dl)
+      if (valid_jar_file(injector_path))
+        need_dl = 0; // 有效 jar
+      else
         remove(injector_path);
     }
+    char err[256] = "";
     if (need_dl) {
       log_step(LOG_INFO, "Downloading authlib-injector");
+      HttpOpts opts = {0};
+      opts.connect_timeout_sec = 15;
+      opts.max_time_sec = 60;
+      opts.fail_on_http_error = 1;
       // 先通过 API 获取真实下载 URL
       char *latest_text = http_get_memory(
-          "https://authlib-injector.yushi.moe/artifact/latest.json", NULL, NULL);
-      if (latest_text) {
+          "https://authlib-injector.yushi.moe/artifact/latest.json", NULL,
+          &opts);
+      if (!latest_text) {
+        snprintf(err, sizeof(err),
+                 "failed to fetch authlib-injector metadata");
+      } else {
         cJSON *latest = cJSON_Parse(latest_text);
-        if (latest) {
+        if (!latest) {
+          snprintf(err, sizeof(err), "invalid authlib-injector metadata");
+        } else {
           cJSON *dl = cJSON_GetObjectItem(latest, "download_url");
-          if (dl && cJSON_IsString(dl)) {
-            http_download_file(dl->valuestring, injector_path, NULL);
+          if (!dl || !cJSON_IsString(dl) || !dl->valuestring[0]) {
+            snprintf(err, sizeof(err),
+                     "authlib-injector metadata has no download_url");
+          } else if (http_download_file(dl->valuestring, injector_path,
+                                        &opts) != HTTP_OK) {
+            snprintf(err, sizeof(err),
+                     "failed to download authlib-injector");
+          } else if (!valid_jar_file(injector_path)) {
+            snprintf(err, sizeof(err),
+                     "downloaded authlib-injector is not a valid JAR");
+            remove(injector_path);
           }
           cJSON_Delete(latest);
         }
         free(latest_text);
       }
     }
-    if (access(injector_path, F_OK) == 0) {
-      asprintf(&injector_arg, "-javaagent:%s=%s", injector_path, server);
+    if (!err[0] && access(injector_path, F_OK) != 0)
+      snprintf(err, sizeof(err), "authlib-injector file is missing");
+    if (!err[0] &&
+        asprintf(&injector_arg, "-javaagent:%s=%s", injector_path, server) < 0) {
+      injector_arg = NULL;
+      snprintf(err, sizeof(err),
+               "failed to allocate authlib-injector argument");
+    }
+    if (err[0]) {
+      log_step(LOG_ERR, "ERROR: %s", err);
+      log_task(LOG_ERR, "ERROR: Launch failed: " B("%s"), vname);
+      if (child_json)
+        cJSON_Delete(child_json);
+      if (parent_json)
+        cJSON_Delete(parent_json);
+      free(skin_arg);
+      printf("Press Enter to return...\n");
+      while (getchar() != '\n' && !feof(stdin)) {
+      }
+      return;
     }
   }
 

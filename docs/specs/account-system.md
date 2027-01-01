@@ -23,6 +23,15 @@ typedef struct {
 - 路径: `~/.tmcl/accounts.json`
 - 格式: cJSON 数组
 
+## 离线皮肤
+
+仅 `offline` 账户使用，通过 Account 页的皮肤弹窗（`s`）设置 `skin_path`：
+
+- 留空回车清空 `skin_path`；Esc / Ctrl-C 取消并保持当前值
+- 非空路径须为存在、可读的普通文件，且是 64x64 的 PNG（校验 PNG 签名与 IHDR）；
+  校验失败时显示错误并留在弹窗重新输入，不修改当前路径
+- 启动时仅当 `skin_path` 非空才注入 `-Dcustomskinloader.skinPath=<路径>`
+
 ## Token 长度
 
 Minecraft access token 是 JWT，实测 1078 字节；MS 的 access token（device code /
@@ -185,3 +194,18 @@ entitlements 仍显示拥有 Java 版（`source: PURCHASE`）。官方启动器�
 - `--uuid` → account.uuid
 - `--accessToken` → account.access_token (offline 用 "0")
 - `--userType` → microsoft 用 "msa"，其他用 "mojang"
+
+### authlib-injector
+
+`littleskin` / `third_party` 账户启动前确保 `~/.tmcl/authlib-injector.jar` 可用：
+
+- 已有缓存须通过 ZIP 校验（PK 头 + 中央目录结束标记），无效时删除重下
+- 缺失时直连 `https://authlib-injector.yushi.moe/artifact/latest.json` 获取
+  `download_url` 并下载，连接超时 15s、总超时 60s，HTTP 错误状态视为失败
+- 下载后再次校验 JAR；元数据获取/解析、缺少 `download_url`、下载或校验失败时
+  打印具体 `ERROR: <原因>` 与 `ERROR: Launch failed: <版本>`，等待回车返回，
+  不启动 Java
+- 成功后于 `-cp` 之前注入 `-javaagent:<jar>=<auth_server>` 与
+  `-Dauthlibinjector.side=client`；`auth_server` 为空或旧 LittleSkin 地址
+  含 `/authserver` 时回退 `https://littleskin.cn/api/yggdrasil`
+- authlib-injector 始终直连官方，不走 BMCLAPI 镜像

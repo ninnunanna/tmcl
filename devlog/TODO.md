@@ -33,8 +33,23 @@
       随目录保留；重命名为已存在的版本被拒绝，两个版本目录保持不变。
 - [ ] 5. 无下载进度条与 SHA1 校验；check & complete 只检查存在性
 - [ ] 6. 缺 MemAvailable 时 MemTotal 回退算出约 49%
-- [ ] 7. 离线皮肤弹窗写着可清空，留空却保持当前路径；路径不校验
-- [ ] 8. authlib-injector 下载失败不报错，启动时不注入
+- [x] 7. 离线皮肤弹窗写着可清空，留空却保持当前路径；路径不校验：
+      `src/account/account.c` 的 `set_skin_popup()` 留空回车清空 `skin_path`，
+      Esc/Ctrl-C 取消并保持原值；新增 `valid_skin_file()` 校验存在、普通文件、
+      PNG 签名/IHDR 与 64x64 尺寸，失败时显示错误并留在弹窗重新输入。
+      同步更新 `AGENTS.md` 与 `docs/specs/account-system.md`。验证：
+      `make clean && make` 0 warning；tmux 实测 Esc 保持、不存在/非 PNG/32x32
+      均报错且不写入，64x64 PNG 保存成功，空回车清空为 `""`。
+- [x] 8. authlib-injector 下载失败不报错，启动时不注入：
+      `src/version/version.c` 新增 `valid_jar_file()` 校验 PK 头与 ZIP 中央目录
+      结束标记；`begin_version()` 在 littleskin/third_party 启动前检查缓存，
+      缺失/无效时用带 15s 连接 / 60s 总超时与 HTTP 错误检查的 `HttpOpts`
+      下载 latest.json 与 JAR，并校验下载结果；任一步失败打印具体 `ERROR:`
+      并用 `Launch failed` 闭合任务、等待回车返回，不再启动 Java；成功时
+      继续注入 `-javaagent:...` 与 `-Dauthlibinjector.side=client`。
+      同步更新 `AGENTS.md` 与 `docs/specs/account-system.md`。验证：
+      `make clean && make` 0 warning；tmux 实测元数据失败报错且未启动 Java，
+      无效缓存被删除后重下失败不启动，有效缓存与真实下载均正确注入。
 - [ ] 9. check & complete 不补下缺失的 asset index
 
 ## memory 校验补全（2026-12-28，已实施）

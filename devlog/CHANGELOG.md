@@ -1,5 +1,57 @@
 # TMCL 开发日志
 
+## 2027-01-01 — fix: authlib-injector 下载失败报错并中止启动
+
+### 背景
+littleskin/third_party 账户启动时，authlib-injector 的元数据获取、解析、下载
+返回值都被忽略；失败时只打印下载步骤，随后因为文件不存在而跳过注入，游戏
+在缺少认证代理的情况下继续启动；已有缓存也只检查了 PK 头。
+
+### 变更
+- ✅ `src/version/version.c`：新增 `valid_jar_file()`（PK 头 + ZIP 中央目录结束
+  标记）；authlib-injector 缓存与下载结果都用它校验，无效缓存先删除。
+- ✅ `src/version/version.c`：下载使用 `HttpOpts`（连接 15s、总 60s、
+  `fail_on_http_error=1`），检查 `http_get_memory` / `http_download_file`
+  返回值及 JSON；元数据抓取、解析、缺少 `download_url`、下载失败、JAR 无效、
+  文件缺失、参数分配失败均给出具体错误。
+- ✅ 失败时打印 `ERROR: <原因>` 与 `ERROR: Launch failed: <版本>`，等待回车
+  返回，不启动 Java；成功路径保持注入 `-javaagent:<jar>=<server>` 与
+  `-Dauthlibinjector.side=client`。
+- ✅ `AGENTS.md`、`docs/specs/account-system.md`：补充下载/校验/中止语义；
+  `devlog/TODO.md` 勾选第 8 项。
+
+### 验证
+- `make clean && make` 0 warning。
+- tmux 实测（代理指向不可用端口）：显示 `==> ERROR: failed to fetch
+  authlib-injector metadata`、`==> ERROR: Launch failed: testver` 与
+  `Press Enter to return...`，假 java 未被调用。
+- tmux 实测：缓存为仅含 PK 的无效文件时先删除再重下，失败后不启动 Java。
+- tmux 实测：有效缓存与真实下载的 JAR 均被注入为 `-javaagent:<jar>=<auth_server>`
+  与 `-Dauthlibinjector.side=client`，位于 `-cp` 之前。
+
+## 2027-01-01 — fix: 离线皮肤弹窗支持清空并校验路径
+
+### 背景
+离线皮肤弹窗提示可以清空，但留空回车会保持当前路径；输入的路径也未做
+任何校验，不存在的文件或非 PNG 文件也会直接保存。
+
+### 变更
+- ✅ `src/account/account.c`：`set_skin_popup()` 改为循环输入；留空回车清空
+  `skin_path`，Esc/Ctrl-C 取消并保持当前路径；提示文案改为
+  `(empty to clear, Esc to cancel)`。
+- ✅ `src/account/account.c`：新增 `valid_skin_file()`，校验路径存在、是普通
+  文件、PNG 签名与 IHDR 有效且尺寸为 64x64；校验失败时显示具体错误并留在
+  弹窗重新输入，不修改当前路径。
+- ✅ `AGENTS.md`、`docs/specs/account-system.md`：补充离线皮肤弹窗的清空/取消
+  语义与 64x64 PNG 校验说明；`devlog/TODO.md` 勾选第 7 项。
+
+### 验证
+- `make clean && make` 0 warning。
+- tmux 实测：弹窗初始提示与新文案正确；Esc 保持原路径；输入不存在的路径、
+  非 PNG 文本、32x32 PNG 分别提示错误并停留在弹窗，原路径未被修改；
+  输入 64x64 PNG 保存成功；再次打开留空回车后 `accounts.json` 的
+  `skin_path` 变为 `""`，弹窗显示 `Current: (none)`。
+
 ## 2027-01-01 — fix: 修复自定义名称版本重命名与空 tmcl.json
 
 ### 背景

@@ -1930,22 +1930,68 @@ static void delete_account_popup(AccountState *state, int index) {
   clear();
 }
 
+// 校验离线皮肤文件：存在、可读、PNG 签名和 IHDR，且尺寸为 64x64。
+static int valid_skin_file(const char *path, char *err, size_t err_cap) {
+  struct stat st;
+  if (stat(path, &st) != 0 || !S_ISREG(st.st_mode)) {
+    snprintf(err, err_cap, "Skin file not found or not a regular file");
+    return 0;
+  }
+  FILE *fp = fopen(path, "rb");
+  if (!fp) {
+    snprintf(err, err_cap, "Cannot open skin file");
+    return 0;
+  }
+  unsigned char head[24];
+  size_t n = fread(head, 1, sizeof(head), fp);
+  fclose(fp);
+
+  static const unsigned char png_sig[8] = {0x89, 'P', 'N', 'G',
+                                           0x0d, 0x0a, 0x1a, 0x0a};
+  if (n < sizeof(head) || memcmp(head, png_sig, sizeof(png_sig)) != 0 ||
+      memcmp(head + 12, "IHDR", 4) != 0) {
+    snprintf(err, err_cap, "Not a valid PNG file");
+    return 0;
+  }
+  unsigned width = ((unsigned)head[16] << 24) | ((unsigned)head[17] << 16) |
+                   ((unsigned)head[18] << 8) | (unsigned)head[19];
+  unsigned height = ((unsigned)head[20] << 24) | ((unsigned)head[21] << 16) |
+                    ((unsigned)head[22] << 8) | (unsigned)head[23];
+  if (width != 64 || height != 64) {
+    snprintf(err, err_cap, "PNG skin must be 64x64 (got %ux%u)", width,
+             height);
+    return 0;
+  }
+  return 1;
+}
+
 // ======================== 皮肤设置弹窗 ========================
 static void set_skin_popup(AccountInfo *a) {
+  char err[128] = "";
   curs_set(1);
-  clear();
-  mvprintw(2, 3, "Set offline skin");
-  mvprintw(4, 3, "Current: %s", a->skin_path[0] ? a->skin_path : "(none)");
-  mvprintw(6, 3, "Enter path to PNG skin file (64x64):");
-  mvprintw(8, 3, "Requires CustomSkinLoader mod to work.");
-  mvprintw(9, 3, "(empty to clear / keep current)");
-  mvprintw(11, 3, "> ");
+  for (;;) {
+    clear();
+    mvprintw(2, 3, "Set offline skin");
+    mvprintw(4, 3, "Current: %s", a->skin_path[0] ? a->skin_path : "(none)");
+    mvprintw(6, 3, "Enter path to PNG skin file (64x64):");
+    mvprintw(8, 3, "Requires CustomSkinLoader mod to work.");
+    mvprintw(9, 3, "(empty to clear, Esc to cancel)");
+    if (err[0])
+      mvprintw(10, 3, "%s", err);
+    mvprintw(11, 3, "> ");
 
-  char input[256] = {0};
-  read_text_line(11, 5, input, sizeof(input), 0);
-  if (input[0] != '\0') {
+    char input[256] = {0};
+    if (!read_text_line(11, 5, input, sizeof(input), 0))
+      break; // Esc / Ctrl-C：保持当前路径
+    if (input[0] == '\0') {
+      a->skin_path[0] = '\0'; // 留空回车：清空皮肤路径
+      break;
+    }
+    if (!valid_skin_file(input, err, sizeof(err)))
+      continue; // 校验失败：保留原路径并重新输入
     strncpy(a->skin_path, input, sizeof(a->skin_path) - 1);
     a->skin_path[sizeof(a->skin_path) - 1] = '\0';
+    break;
   }
   curs_set(0);
   clear();
