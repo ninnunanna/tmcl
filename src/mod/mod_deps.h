@@ -44,7 +44,8 @@ typedef struct {
 int mod_deps_run(const char *mods_dir, const char *mc_version,
                  const char *modloader, int source,
                  const char *main_project_id, const char *main_title,
-                 const char *main_filename, const char *main_url,
+                 const char *main_filename, const char *main_dest,
+                 const char *main_url,
                  const ModDependency *main_deps, int main_dep_count);
 
 // 解析某依赖的可下载版本：过滤内 pinned 优先 → release → beta → alpha 三级回退。
@@ -97,6 +98,7 @@ void print_download_summary(const ModDepSet *set, const char *main_filename);
 
 // 主模组 → 依赖逐个下载；0=全部成功，1=有失败
 int download_all(const ModDepSet *set, const char *mods_dir,
-                 const char *main_filename, const char *main_url);
+                 const char *main_filename, const char *main_dest,
+                 const char *main_url);
 
 #endif /* MOD_DEPS_H */

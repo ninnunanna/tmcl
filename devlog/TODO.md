@@ -13,8 +13,24 @@
       `make clean && make` 0 warning；tmux 实测 `isolate=no` 显示
       `<game_dir>/mods/sharedmod.jar`，`isolate=yes` 显示版本目录的
       `isolatedmod.jar`
-- [ ] 3. 模组版本页 Version/Loader/As 为空操作，只有 Install 生效
-- [ ] 4. 版本重命名用 gameVersion 作旧目录名；rename 后可能写出空 tmcl.json
+- [x] 3. 模组版本页 Version/Loader/As 为空操作，只有 Install 生效：
+      `src/mod/mod_version_page.c` 顶栏在模组加载器前显示目标 MC 版本，
+      去掉空操作的 Version/Loader 操作与 `&download` 行，底栏改为
+      `[i]nstall [a]s`，最后一行顶格显示下载路径；`a` 预填当前路径进入
+      行内编辑（Enter 确认 / Esc 取消，长路径水平滚动），安装时使用编辑后
+      的路径保存主文件，CLI 输出 `Target path: <dest>` 显示实际路径。
+      `src/mod/mod_deps.{h,c}` 的 `mod_deps_run()` /
+      `download_all()` 增加主文件目标路径参数，依赖仍下载到 mods 目录。
+      验证：`make clean && make` 0 warning；tmux 实测布局、`a` 预填/取消/
+      改名，以及默认与自定义路径均完整下载 1578370 字节。
+- [x] 4. 版本重命名用 gameVersion 作旧目录名；rename 后可能写出空 tmcl.json：
+      `src/version/version.c` 的 `rename_version()` 先保存旧 `name`，再用它
+      重命名版本目录及内部 `.jar`/`.json`；删除 rename 后无条件调用的
+      `save_version_config()`，避免生成空 `{}` 的 `tmcl.json`；目标版本名
+      已存在（或为空）时拒绝重命名，避免 `mv` 把旧目录移进目标目录。验证：
+      `make clean && make` 0 warning；tmux 实测自定义名称版本 `my-121` 重命名
+      成功且不生成 `tmcl.json`，同名 `1.21.1` 目录不受影响，原有 `tmcl.json`
+      随目录保留；重命名为已存在的版本被拒绝，两个版本目录保持不变。
 - [ ] 5. 无下载进度条与 SHA1 校验；check & complete 只检查存在性
 - [ ] 6. 缺 MemAvailable 时 MemTotal 回退算出约 49%
 - [ ] 7. 离线皮肤弹窗写着可清空，留空却保持当前路径；路径不校验

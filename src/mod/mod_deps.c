@@ -775,7 +775,8 @@ void print_download_summary(const ModDepSet *set, const char *main_filename) {
 
 // 主模组 → selected 升序逐个下载；0=全部成功，1=有失败
 int download_all(const ModDepSet *set, const char *mods_dir,
-                 const char *main_filename, const char *main_url) {
+                 const char *main_filename, const char *main_dest,
+                 const char *main_url) {
   int total = 1 + set->selected_count;
   int ok = 0, fail = 0;
   char dest[1280];
@@ -783,8 +784,7 @@ int download_all(const ModDepSet *set, const char *mods_dir,
   opts.max_time_sec = 1200; // 大文件慢网络需要长时间；后续做成配置项
 
   log_phase(LOG_INFO, "(1/%d) %s", total, main_filename);
-  snprintf(dest, sizeof(dest), "%s/%s", mods_dir, main_filename);
-  if (http_download_file(main_url, dest, &opts) == HTTP_OK)
+  if (http_download_file(main_url, main_dest, &opts) == HTTP_OK)
     ok++;
   else {
     fail++;
@@ -833,7 +833,8 @@ int download_all(const ModDepSet *set, const char *mods_dir,
 int mod_deps_run(const char *mods_dir, const char *mc_version,
                  const char *modloader, int source,
                  const char *main_project_id, const char *main_title,
-                 const char *main_filename, const char *main_url,
+                 const char *main_filename, const char *main_dest,
+                 const char *main_url,
                  const ModDependency *main_deps, int main_dep_count) {
   ModDepSet set;
   memset(&set, 0, sizeof(set));
@@ -892,5 +893,5 @@ int mod_deps_run(const char *mods_dir, const char *mc_version,
 
   print_download_summary(&set, main_filename);
   // 下载失败需传回调用方（aaction_install 以非 0 留在版本页，与取消一致）
-  return download_all(&set, mods_dir, main_filename, main_url);
+  return download_all(&set, mods_dir, main_filename, main_dest, main_url);
 }

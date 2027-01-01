@@ -983,16 +983,33 @@ void rename_version(VersionState *state, int index, ConfigState *ConfigState) {
   char new_name[64];
   getnstr(new_name, sizeof(new_name) - 1);
 
-  strncpy(state->versions[index].name, new_name,
-          sizeof(state->versions[index].name) - 1);
+  // 先记下旧目录名；后续覆盖 name 后仍要按旧目录重命名
+  char old_name[64];
+  snprintf(old_name, sizeof(old_name), "%s", state->versions[index].name);
+
+  char new_dir[600];
+  snprintf(new_dir, sizeof(new_dir), "%s/versions/%s",
+           ConfigState->items[2].value, new_name);
+  // 目标目录已存在（空名字也会指向 versions/）时拒绝，否则 mv 会把旧目录
+  // 移进目标版本目录
+  if (new_name[0] == '\0' || access(new_dir, F_OK) == 0) {
+    mvprintw(9, 2, "Rename failed: invalid or existing version name");
+    mvprintw(11, 2, "Press any key to continue");
+    getch();
+    noecho();
+    curs_set(0);
+    clear();
+    return;
+  }
+
+  snprintf(state->versions[index].name, sizeof(state->versions[index].name),
+           "%s", new_name);
 
   // 重命名磁盘上的版本目录及内部文件
   {
     char *mcdir = ConfigState->items[2].value;
-    const char *old_name = state->versions[index].version;
-    char old_dir[600], new_dir[600];
+    char old_dir[600];
     snprintf(old_dir, sizeof(old_dir), "%s/versions/%s", mcdir, old_name);
-    snprintf(new_dir, sizeof(new_dir), "%s/versions/%s", mcdir, new_name);
 
     // 先重命名目录，然后更新内部的 jar/json 文件名和 JSON 的 id 字段
     char mv_cmd[2048]; // new_dir(599)×2 + 名字(≤63)×2 + 字面量最坏约 1356
@@ -1586,7 +1603,6 @@ void version_config_page(VersionState *state, int index,
         break;
       case 4: // rename
         rename_version(state, index, ConfigState);
-        save_version_config(state, index, ConfigState);
         break;
       case 5: // delete
         delete_version(state, index, ConfigState);

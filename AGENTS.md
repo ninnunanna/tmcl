@@ -84,7 +84,7 @@ build/                  # .o 产物，目录结构与 src/ 对应
 | 安装页 | `j`/`k` 选行，Enter 编辑或执行，`q` 取消 | `[ start installation ]` |
 | Mod | `a` 启用/禁用，`n` 进搜索页，`d` 删除（弹窗二次确认），`j`/`k` 移动 | `[a]ble [n]ew [d]elete` |
 | Mod 搜索（new_mod） | `i` 安装，`v` 版本筛选，`m` 加载器筛选，`s` 换源，`/` 搜索，Enter 选中 | `[i]nstall [v]ersion [m]odlader [s]ource [/]search` |
-| Mod 版本（mod_version_page） | `i` 安装，`v` 版本筛选，`m` 加载器筛选，`a` 安装名 | `[i]nstall [v]ersion [m]odlader [a]s` |
+| Mod 版本（mod_version_page） | `i` 安装，`a` 编辑下载路径（预填当前路径，Enter 确认 / Esc 取消），`j`/`k` 选行，`h`/`l` 移操作光标 | `[i]nstall [a]s` |
 | Account | `c` 选为当前，`n` 新建，`d` 删除，`s` 离线皮肤，`j`/`k` 移动 | `[c]hoose [n]ew [d]elete [s]kin` |
 
 ### 外观与操作规范
@@ -238,7 +238,7 @@ void xxx_page(int ch, int *middlep, XxxState *state) {
 ## Git 与提交
 
 - **不要自行 commit/push** 主分支，等用户明确指示；用户审查后才合并。
-- 前缀：`feat:` / `fix:` / `refactor:` / `docs:`；摘要行 ≤72 字符，正文说明改了什么、为什么。
+- 前缀：`feat:` / `fix:` / `refactor:` / `docs:`；摘要行 ≤72 字符，正文用英文，说明改了什么。
 - 在修重大 bug 或开发新特性时，可以自行创建新分支，在新分支中可以自行 commit ，但是不能 push 或合并到主分支。用户审查后合并。
 - 功能在特性分支开发（如 `forge/neoforge`），稳定后合入 `main`。
 - 许可证 GPLv3，所有贡献必须保持 GPL 兼容。

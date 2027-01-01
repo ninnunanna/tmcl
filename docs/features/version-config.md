@@ -163,8 +163,6 @@ Version Config: 1.20.1-forge
 
 ## 已知问题
 
-- **rename 后可能写出空对象**：`sel == 4` 分支在 `rename_version()` 之后无条件调
-  `save_version_config()`，三个覆盖都为空时会写出一个 `{}` 的 `tmcl.json`。
 - **全局 auto 内存的 MemTotal 回退算了两遍 0.7**（`src/config/config.c:253` 与 `:260`），
   没有 `MemAvailable` 的机器上会得到 49% 而不是 70%；有 `MemAvailable` 时不受影响。
 - `download_source`、`isolate` 等全局项**没有**版本级覆盖，只有这三项有。

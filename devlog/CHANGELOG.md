@@ -1,5 +1,63 @@
 # TMCL 开发日志
 
+## 2027-01-01 — fix: 修复自定义名称版本重命名与空 tmcl.json
+
+### 背景
+`rename_version()` 把 `gameVersion` 当作旧目录名，自定义名称的版本会移动错误
+目录；版本配置页在 rename 后无条件调用 `save_version_config()`，没有版本级
+覆盖时会写出一个空的 `{}` 的 `tmcl.json`。
+
+### 变更
+- ✅ `src/version/version.c`：`rename_version()` 在覆盖 `name` 前先保存旧
+  `name`，用它重命名版本目录及内部 `.jar`/`.json`，不再使用 `gameVersion`；
+  删除 rename 分支后无条件调用的 `save_version_config()`，已有 `tmcl.json`
+  随目录移动保留；目标目录已存在（或名字为空）时拒绝重命名并提示，避免
+  `mv` 把旧目录移进目标版本目录。
+- ✅ `docs/features/version-config.md`：移除已修复的 rename 空 `tmcl.json`
+  已知问题。
+- ✅ `devlog/TODO.md`：勾选 wiki 已知问题第 4 项。
+
+### 验证
+- `make clean && make` 0 warning。
+- tmux 实测：自定义名称版本 `my-121`（gameVersion 1.21.1）重命名为
+  `renamed-ver`，目录、`renamed-ver.jar`、`renamed-ver.json` 和 JSON `id`
+  均同步更新，旧目录 `my-121` 消失，未生成 `tmcl.json`。
+- tmux 实测：存在另一个 `1.21.1` 版本时重命名 `my-121`，`1.21.1` 目录
+  保持不变；`my-121` 原有的 `tmcl.json`（`{"memory":"2048"}`）随目录保留。
+- tmux 实测：把 `a` 重命名为已存在的 `b` 时提示失败并停留在版本配置页，
+  `versions/a` 与 `versions/b` 均保持原样，不再产生 `versions/b/a`。
+
+## 2027-01-01 — fix: 模组版本页支持自定义安装路径并修正布局
+
+### 背景
+模组版本页底部的 `[v]ersion` / `[m]odlader` 操作实际为空操作，只有
+`[i]nstall` 生效；`[a]s` 也无法修改下载目标。按用户方案整理页面布局并把
+`[a]s` 做成可用的路径编辑器。
+
+### 变更
+- ✅ `src/mod/mod_version_page.c`：顶栏在模组加载器括号内的前部显示目标
+  MC 版本；底栏改为 `[i]nstall [a]s`，去掉空操作的 Version/Loader 操作和
+  `&download` 行；最后一行顶格显示当前下载路径。
+- ✅ `src/mod/mod_version_page.c`：新增 `edit_install_as()`，按 `a` 时在
+  最后一行预填当前路径并进入编辑（光标移动/退格/删除，Enter 确认，
+  Esc/Ctrl-C 取消，长路径水平滚动）；`aaction_install()` 优先使用
+  `install_as` 作为主文件目标路径。
+- ✅ `src/mod/mod_deps.{h,c}`：`mod_deps_run()` / `download_all()` 增加
+  主文件目标路径参数，依赖仍下载到 mods 目录。
+- ✅ `src/mod/mod_version_page.c`：CLI 日志输出实际目标文件路径
+  （`Target path: <dest>`），不再在带依赖安装时显示默认 mods 目录。
+- ✅ `AGENTS.md`：更新模组版本页按键与底栏说明；`devlog/TODO.md` 勾选
+  第 3 项。
+
+### 验证
+- `make clean && make` 0 warning。
+- tmux 实测：顶栏 `Install Sodium for testver (1.21.1 fabric)`、底栏
+  `[i]nstall [a]s`、最后一行顶格显示路径；`a` 进入编辑并预填原路径，
+  Esc 保持原值，改名为 `-custom` 后安装文件按新路径保存；默认与自定义
+  路径均下载完整 1578370 字节并输出 `Download complete`。
+- tmux 实测改名 `-cli` 后安装日志输出
+  ` -> Target path: .../sodium-fabric-0.8.15+mc1.21.1-cli`。
+
 ## 2027-01-01 — fix: Mods 页按全局 isolate 选择模组目录
 
 ### 背景

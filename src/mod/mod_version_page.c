@@ -20,7 +20,7 @@ bool mod_version_init(ModVersionState *state, NewModState *NewModState) {
   int row, col;
   getmaxyx(stdscr, row, col);
   (void)col;
-  state->action_count = 4;
+  state->action_count = 2;
   state->selected = 0;
   state->scroll_offset = 0;
 
@@ -126,8 +126,10 @@ void rander_mod_version(ModVersionState *state, NewModState *NewModState) {
   attron(A_BOLD);
   printw("%s", NewModState->version_name);
   attroff(A_BOLD);
-  // modloader 带色
+  // 括号前部显示要安装的 MC 版本，modloader 带色
   printw(" (");
+  if (state->mc_version[0])
+    printw("%s ", state->mc_version);
   int mc = modloader_color(NewModState->modloader, 0);
   if (mc)
     attron(COLOR_PAIR(mc));
@@ -184,7 +186,7 @@ void rander_mod_version(ModVersionState *state, NewModState *NewModState) {
   mvprintw(row - 3, 0, "%-*s", col, " ");
   mvprintw(row - 2, 0, "%-*s", col, " ");
   mvprintw(row - 1, 0, "%-*s", col, " ");
-  char *fmt[] = {"[i]nstall", "[v]ersion", "[m]odlader", "[a]s"};
+  const char *fmt[] = {"[i]nstall", "[a]s"};
   int cx = 0;
   for (int i = 0; i < state->action_count; i++) {
     if (i == state->action_sel)
@@ -192,22 +194,125 @@ void rander_mod_version(ModVersionState *state, NewModState *NewModState) {
     mvprintw(row - 2, cx, "%s", fmt[i]);
     if (i == state->action_sel)
       attroff(A_REVERSE);
-    cx += 11;
+    cx += (int)strlen(fmt[i]) + 1; // 操作之间隔一个空格
   }
 
-  mvprintw(row - 1, 0, "&download");
-  mvprintw(row - 1, 11, "%s", state->mc_version);
-  attron(COLOR_PAIR(modloader_color(state->modloader, 0)));
-  mvprintw(row - 1, 22, "%s", state->modloader);
-  attroff(COLOR_PAIR(modloader_color(state->modloader, 0)));
-  mvprintw(row - 1, 33, "%s", state->install_as);
+  // 最后一行顶格显示下载路径（[a]s 可编辑）
+  mvprintw(row - 1, 0, "%.*s", col > 0 ? col : 0, state->install_as);
+}
+
+// UTF-8 字符边界：从 pos 向前退一个完整字符
+static size_t prev_char_pos(const char *s, size_t pos) {
+  if (pos == 0)
+    return 0;
+  pos--;
+  while (pos > 0 && ((unsigned char)s[pos] & 0xC0) == 0x80)
+    pos--;
+  return pos;
+}
+
+// UTF-8 字符边界：从 pos 向后前进一个完整字符
+static size_t next_char_pos(const char *s, size_t len, size_t pos) {
+  if (pos >= len)
+    return len;
+  pos++;
+  while (pos < len && ((unsigned char)s[pos] & 0xC0) == 0x80)
+    pos++;
+  return pos;
+}
+
+// 在倒数第一行编辑下载路径；初始内容为当前 install_as，Enter 确认、Esc 取消
+static void edit_install_as(ModVersionState *state) {
+  char buf[1280];
+  snprintf(buf, sizeof(buf), "%s", state->install_as);
+  size_t len = strlen(buf);
+  size_t cursor = len;
+
+  curs_set(1);
+  while (1) {
+    int row, col;
+    getmaxyx(stdscr, row, col);
+    if (row <= 0 || col <= 0)
+      break;
+
+    // 长路径水平滚动，保证光标可见（按字节滚动，ASCII 路径为主）
+    size_t offset = 0;
+    if ((int)cursor >= col) {
+      offset = cursor - (size_t)(col - 1);
+      while (offset < cursor && ((unsigned char)buf[offset] & 0xC0) == 0x80)
+        offset++;
+    }
+    move(row - 1, 0);
+    clrtoeol();
+    if (buf[offset])
+      addnstr(buf + offset, col - 1);
+    move(row - 1, (int)(cursor - offset));
+    refresh();
+
+    int c = getch();
+    if (c == '\n' || c == '\r' || c == KEY_ENTER) {
+      if (len > 0)
+        snprintf(state->install_as, sizeof(state->install_as), "%s", buf);
+      break;
+    }
+    if (c == 27 || c == 3) // Esc / Ctrl-C 取消
+      break;
+    if (c == KEY_LEFT) {
+      cursor = prev_char_pos(buf, cursor);
+      continue;
+    }
+    if (c == KEY_RIGHT) {
+      cursor = next_char_pos(buf, len, cursor);
+      continue;
+    }
+    if (c == KEY_HOME) {
+      cursor = 0;
+      continue;
+    }
+    if (c == KEY_END) {
+      cursor = len;
+      continue;
+    }
+    if (c == KEY_BACKSPACE || c == 127 || c == 8) {
+      if (cursor > 0) {
+        size_t start = prev_char_pos(buf, cursor);
+        memmove(buf + start, buf + cursor, len - cursor + 1);
+        len -= cursor - start;
+        cursor = start;
+      }
+      continue;
+    }
+    if (c == KEY_DC) {
+      if (cursor < len) {
+        size_t end = next_char_pos(buf, len, cursor);
+        memmove(buf + cursor, buf + end, len - end + 1);
+        len -= end - cursor;
+      }
+      continue;
+    }
+    if (c < 0 || c > 255)
+      continue; // 功能键 / KEY_RESIZE
+    unsigned char b = (unsigned char)c;
+    if (b < 32)
+      continue; // 控制字符
+    if (len + 1 >= sizeof(buf))
+      continue; // 已满
+    memmove(buf + cursor + 1, buf + cursor, len - cursor + 1);
+    buf[cursor] = (char)c;
+    len++;
+    cursor++;
+  }
+  curs_set(0);
 }
 
 // 0=已完成下载（返回搜索页），-1=取消（留在版本列表页）
 int aaction_install(ModVersionState *state, NewModState *NewModState) {
   ModVersion *mv = &state->versions[state->selected];
-  char dest[1280]; // mods_dir(1023) + "/" + filename(255) + NUL = 1280
-  snprintf(dest, sizeof(dest), "%s/%s", state->mods_dir, mv->filename);
+  char dest[1280];
+  if (state->install_as[0])
+    snprintf(dest, sizeof(dest), "%s", state->install_as);
+  else
+    snprintf(dest, sizeof(dest), "%s/%s", state->mods_dir, mv->filename);
   int src = (strcmp(NewModState->source, "Modrinth") == 0)
                 ? SOURCE_MODRINTH
                 : SOURCE_CURSEFORGE;
@@ -217,10 +322,10 @@ int aaction_install(ModVersionState *state, NewModState *NewModState) {
     log_phase(LOG_INFO, "Target version: %s (%s, %s)",
               NewModState->version_name, state->mc_version,
               state->modloader);
-    log_phase(LOG_INFO, "Target directory: %s", state->mods_dir);
+    log_phase(LOG_INFO, "Target path: %s", dest);
     int rc = mod_deps_run(state->mods_dir, state->mc_version,
                           state->modloader, src, NewModState->mod_id,
-                          NewModState->mod_title, mv->filename,
+                          NewModState->mod_title, mv->filename, dest,
                           mv->download_url, mv->deps, mv->dep_count);
     if (rc != 0) { // 取消(-1)或下载失败(1)：暂停后留在版本列表页，不返回搜索页
       printf("\nPress [ENTER] to return.");
@@ -237,6 +342,7 @@ int aaction_install(ModVersionState *state, NewModState *NewModState) {
   HttpOpts opts = {0};
   opts.max_time_sec = 1200; // 大文件慢网络需要长时间；后续做成配置项
   log_task_open("Downloading " B("%s"), mv->filename);
+  log_phase(LOG_INFO, "Target path: %s", dest);
   // 执行下载
   if (http_download_file(mv->download_url, dest, &opts) != HTTP_OK)
     log_task(LOG_ERR, "ERROR: download failed: " B("%s"), mv->filename);
@@ -297,17 +403,9 @@ void mod_version_page(ModVersionState *state, NewModState *NewModState) {
       state->action_sel = 0;
       action = 0;
       break;
-    case 'v':
+    case 'a':
       state->action_sel = 1;
       action = 1;
-      break;
-    case 'm':
-      state->action_sel = 2;
-      action = 2;
-      break;
-    case 'a':
-      state->action_sel = 3;
-      action = 3;
       break;
     case '\n':
       action = state->action_sel;
@@ -329,10 +427,7 @@ void mod_version_page(ModVersionState *state, NewModState *NewModState) {
       }
       break; // 取消：留在版本列表页循环
     case 1:
-      break;
-    case 2:
-      break;
-    case 3:
+      edit_install_as(state);
       break;
     }
   }

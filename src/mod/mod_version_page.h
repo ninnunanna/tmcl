@@ -9,7 +9,7 @@
 
 typedef struct {
   int selected;      // cursor position (0-based)
-  int action_sel;    // action bar position (0=search)
+  int action_sel;    // action bar position (0=install, 1=as)
   int scroll_offset; // list scroll offset
   int count_all;
   int count_flitered;
