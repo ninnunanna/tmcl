@@ -1,5 +1,41 @@
 # TMCL 开发日志
 
+## 2027-01-01 — fix: Mods 页按全局 isolate 选择模组目录
+
+### 背景
+`init_versions()` 把每个版本的 `isolate` 硬编码为 1，从未同步全局 `isolate`，
+导致 `isolate=no` 时 Mods 页仍读取 `<game_dir>/versions/<name>/mods`，
+与 `begin_version` 的游戏目录选择不一致。
+
+### 变更
+- ✅ `src/version/version.c`：`init_versions()` 改为按全局配置 `isolate`
+  （`config_get(ConfigState, "isolate")`）设置 `VersionInfo.isolate`，
+  每次扫描版本列表时同步。
+- ✅ `devlog/TODO.md`：勾选 wiki 已知问题第 2 项。
+
+### 验证
+- `make clean && make` 0 warning。
+- tmux 实测：`isolate=no` 时 Mods 页显示 `<game_dir>/mods/sharedmod.jar`；
+  `isolate=yes` 时显示 `<game_dir>/versions/testver/mods/isolatedmod.jar`。
+
+## 2027-01-01 — fix: 启动时应用全局 jvm_args
+
+### 背景
+`begin_version` 只追加版本级 `jvm_args_extra`，全局配置 `jvm_args` 从未被读取，
+与 `docs/features/version-config.md`「两者都生效，全局先加、版本级后加」不符。
+
+### 变更
+- ✅ `src/version/version.c`：新增 `append_jvm_args_text()`，按空格切分并逐项
+  追加，检查 `args[300]` 上限（预留 16 槽）；现代 `arguments.jvm` 与旧版
+  `minecraftArguments` 两条分支都先追加全局 `jvm_args`，再追加版本级
+  `jvm_args_extra`，位于 `-cp` 之前。
+- ✅ `devlog/TODO.md`：登记 wiki 已知问题修复清单，勾选第 1 项。
+
+### 验证
+- `make clean && make` 0 warning。
+- tmux + 假 java 记录 argv：现代/旧版两条分支中全局参数均位于版本级参数之前、
+  `-cp` 之前，且全部传入。
+
 ## 2026-12-28 — fix: 补全 memory 参数的上下限校验
 
 ### 背景

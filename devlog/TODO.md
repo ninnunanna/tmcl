@@ -1,5 +1,26 @@
 # TODO — 开发待办
 
+## wiki 已知问题逐一修复（2027-01-01，进行中）
+
+- [x] 1. 全局 `jvm_args` 启动时不生效：`src/version/version.c` 新增
+      `append_jvm_args_text()`，现代 `arguments` 与旧版 `minecraftArguments`
+      两条分支都按「全局先、版本级后」追加到 `-cp` 之前，逐 token 检查
+      `args[300]` 上限（预留 16 槽）。验证：`make clean && make` 0 warning；
+      tmux + 假 java 记录 argv，两分支均确认全局参数在版本级之前且都在
+- [x] 2. `isolate=no` 时 Mods 页仍读 `<game_dir>/versions/<name>/mods`：
+      `src/version/version.c` 的 `init_versions()` 原先把每个版本的 `isolate`
+      硬编码为 1；改为每次扫描时从全局 `isolate` 同步（`no` → false）。验证：
+      `make clean && make` 0 warning；tmux 实测 `isolate=no` 显示
+      `<game_dir>/mods/sharedmod.jar`，`isolate=yes` 显示版本目录的
+      `isolatedmod.jar`
+- [ ] 3. 模组版本页 Version/Loader/As 为空操作，只有 Install 生效
+- [ ] 4. 版本重命名用 gameVersion 作旧目录名；rename 后可能写出空 tmcl.json
+- [ ] 5. 无下载进度条与 SHA1 校验；check & complete 只检查存在性
+- [ ] 6. 缺 MemAvailable 时 MemTotal 回退算出约 49%
+- [ ] 7. 离线皮肤弹窗写着可清空，留空却保持当前路径；路径不校验
+- [ ] 8. authlib-injector 下载失败不报错，启动时不注入
+- [ ] 9. check & complete 不补下缺失的 asset index
+
 ## memory 校验补全（2026-12-28，已实施）
 
 - [x] `src/version/version.c`：`begin_version` 读取版本级 `memory_override`

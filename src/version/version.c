@@ -244,7 +244,9 @@ void init_versions(VersionState *state, ConfigState *ConfigState) {
             state->versions[count].java_override[0] = '\0';
             state->versions[count].memory_override[0] = '\0';
             state->versions[count].jvm_args_extra[0] = '\0';
-            state->versions[count].isolate = 1;
+            // isolate 是全局配置（无版本级覆盖），每次扫描时同步
+            state->versions[count].isolate =
+                strcmp(config_get(ConfigState, "isolate"), "no") != 0;
 
             count++;
           }
@@ -519,6 +521,26 @@ static void legacy_args(const char *mc_args, char **args, int *ac, int max_ac,
   free(dup);
 }
 
+// 将空格分隔的 JVM 参数串逐项追加到 args（max_ac 内预留后续固定参数槽位）
+static void append_jvm_args_text(const char *text, char **args, int *ac,
+                                 int max_ac, char ***tofree, int *fc) {
+  if (!text || !text[0] || *ac >= max_ac - 1)
+    return;
+  char *dup = strdup(text);
+  if (!dup)
+    return;
+  char *sp, *tok = strtok_r(dup, " ", &sp);
+  while (tok && *ac < max_ac - 1) {
+    char *copy = strdup(tok);
+    if (!copy)
+      break;
+    args[(*ac)++] = copy;
+    (*tofree)[(*fc)++] = copy;
+    tok = strtok_r(NULL, " ", &sp);
+  }
+  free(dup);
+}
+
 // 根据 majorVersion 查找对应的 Java 可执行文件
 static int find_java_for_version(int major, char *out, size_t out_size) {
   // 首先尝试常见路径
@@ -780,17 +802,11 @@ void begin_version(VersionState *state, ConfigState *ConfigState) {
       args[ac++] = "-Dauthlibinjector.side=client";
     }
 
-    // 版本级追加 JVM 参数
-    if (state->versions[idx].jvm_args_extra[0] && ac < 300 - 16) {
-      char *dup = strdup(state->versions[idx].jvm_args_extra);
-      char *sp, *tok = strtok_r(dup, " ", &sp);
-      while (tok) {
-        args[ac++] = strdup(tok);
-        tofree[fc++] = args[ac - 1];
-        tok = strtok_r(NULL, " ", &sp);
-      }
-      free(dup);
-    }
+    // 追加全局 + 版本级 JVM 参数（全局先加、版本级后加，互不覆盖）
+    append_jvm_args_text(config_get(ConfigState, "jvm_args"), args, &ac,
+                         300 - 16, &tofree, &fc);
+    append_jvm_args_text(state->versions[idx].jvm_args_extra, args, &ac,
+                         300 - 16, &tofree, &fc);
 
     // 确保 -cp 已在 JVM 参数末尾（JSON 中通常有，但也做一次兜底）
     if (ac < 300 - 4) {
@@ -828,17 +844,11 @@ void begin_version(VersionState *state, ConfigState *ConfigState) {
       args[ac++] = "-Dauthlibinjector.side=client";
     }
 
-    // 版本级追加 JVM 参数
-    if (state->versions[idx].jvm_args_extra[0] && ac < 300 - 16) {
-      char *dup = strdup(state->versions[idx].jvm_args_extra);
-      char *sp, *tok = strtok_r(dup, " ", &sp);
-      while (tok) {
-        args[ac++] = strdup(tok);
-        tofree[fc++] = args[ac - 1];
-        tok = strtok_r(NULL, " ", &sp);
-      }
-      free(dup);
-    }
+    // 追加全局 + 版本级 JVM 参数（全局先加、版本级后加，互不覆盖）
+    append_jvm_args_text(config_get(ConfigState, "jvm_args"), args, &ac,
+                         300 - 16, &tofree, &fc);
+    append_jvm_args_text(state->versions[idx].jvm_args_extra, args, &ac,
+                         300 - 16, &tofree, &fc);
 
     args[ac++] = "-Djava.library.path=";
     args[ac - 1] = malloc(1024);
