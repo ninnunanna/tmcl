@@ -28,8 +28,8 @@ void show_modloader_page(int sel, const char *status) {
   if (status && status[0])
     mvprintw(row - 1, 4, "%.*s", col > 8 ? col - 6 : 0, status);
   else
-    mvprintw(row - 1, 4, "j/k: move  Enter: confirm  q: cancel");
-  refresh();
+    // mvprintw(row - 1, 4, "j/k: move  Enter: confirm  q: cancel");
+    refresh();
 }
 
 int pick_modloader(int cur) {
@@ -37,9 +37,9 @@ int pick_modloader(int cur) {
   while (1) {
     show_modloader_page(sel, NULL);
     int c = getch();
-    if (c == 'j' || (c == KEY_DOWN && sel < 3))
+    if ((c == 'j' || c == KEY_DOWN) && sel < 3)
       sel++;
-    if (c == 'k' || (c == KEY_UP && sel > 0))
+    if ((c == 'k' || c == KEY_UP) && sel > 0)
       sel--;
     if (c == '\n')
       break;
@@ -51,7 +51,6 @@ int pick_modloader(int cur) {
   clear();
   return sel;
 }
-
 
 // ======================== 清理 ========================
 void cleanup_install(InstallState *s) {
@@ -87,11 +86,11 @@ int pick_type(int cur) {
     int row, col;
     getmaxyx(stdscr, row, col);
     (void)col;
-    mvprintw(row - 1, 4, "j/k: move  Enter: confirm  q: cancel");
+    // mvprintw(row - 1, 4, "j/k: move  Enter: confirm  q: cancel");
     int c = getch();
-    if (c == 'j' || (c == KEY_DOWN && sel < 3))
+    if ((c == 'j' || c == KEY_DOWN) && sel < 3)
       sel++;
-    if (c == 'k' || (c == KEY_UP && sel > 0))
+    if ((c == 'k' || c == KEY_UP) && sel > 0)
       sel--;
     if (c == '\n')
       break;
@@ -198,12 +197,12 @@ int pick_version(InstallState *s) {
       mvprintw(3, 6, "... more above ...");
     if (scroll + max_disp < s->versions_count)
       mvprintw(4 + max_disp, 6, "... more below ...");
-    mvprintw(row - 1, 4, "j/k: move  Enter: confirm  q: cancel");
+    // mvprintw(row - 1, 4, "j/k: move  Enter: confirm  q: cancel");
 
     int c = getch();
-    if (c == 'j' || (c == KEY_DOWN && sel < s->versions_count - 1))
+    if ((c == 'j' || c == KEY_DOWN) && sel < s->versions_count - 1)
       sel++;
-    if (c == 'k' || (c == KEY_UP && sel > 0))
+    if ((c == 'k' || c == KEY_UP) && sel > 0)
       sel--;
     if (c == '\n')
       break;

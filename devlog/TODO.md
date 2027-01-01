@@ -60,6 +60,18 @@
       无效缓存被删除后重下失败不启动，有效缓存与真实下载均正确注入。
 - [ ] 9. check & complete 不补下缺失的 asset index
 
+## 安装页选择器光标越界修复（2027-01-01，已实施）
+
+- [x] `src/version/install_ui.c`：`pick_modloader()` / `pick_type()` /
+      `pick_version()` 的 `j`/`k` 边界判断因运算符优先级只约束方向键，改为
+      `(c == 'j' || c == KEY_DOWN) && sel < 上限` 与
+      `(c == 'k' || c == KEY_UP) && sel > 0`
+- [x] `src/version/forge_meta.c`：`pick_fabric_loader()` / `pick_forge_version()`
+      同型问题一并修复
+- [x] 验证：`make clean && make` 0 warning；tmux 实测 Type（4 项）、Version（105 项）、
+      ModLoader（4 项）、Fabric Loader（255 项）、Forge（72 项）五个选择器，
+      `k` 连按停在首项、`j` 连按越过末项后停在末项
+
 ## 启动日志补充内存信息（2027-01-01，已实施）
 
 - [x] `src/version/version.c`：Java 行后新增 `==> Memory: N MB`；Java、

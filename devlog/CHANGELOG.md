@@ -1,5 +1,26 @@
 # TMCL 开发日志
 
+## 2027-01-01 — fix: 安装页选择器光标越界
+
+### 背景
+安装页 Type / Version / ModLoader 选择器用 `j`/`k` 移动时，光标可以越过首尾：
+`if (c == 'j' || (c == KEY_DOWN && sel < 3))` 的边界判断因 `&&` 优先级更高，
+只对方向键生效，`j` 会无限增大、`k` 会减到负数。
+
+### 变更
+- ✅ `src/version/install_ui.c`：`pick_modloader()`、`pick_type()`、
+  `pick_version()` 改为 `(c == 'j' || c == KEY_DOWN) && sel < 上限` 与
+  `(c == 'k' || c == KEY_UP) && sel > 0`。
+- ✅ `src/version/forge_meta.c`：`pick_fabric_loader()`、`pick_forge_version()`
+  同样写法一并修复（`sel` 越界会读 `versions[sel]` 越界）。
+
+### 验证
+- `make clean && make` 0 warning。
+- tmux 实测：Type `k`×5 停在 release、`j`×10 停在 old_alpha；Version（105 项）
+  `k`×5 停在首项、`j`×125 停在末项 `1.0`、`k`×125 回到 `26.4.1`；ModLoader
+  `k`×5 停在 vanilla、`j`×10 停在 neoforge；Fabric Loader（255 项）`j`×275 停在
+  末项 `0.1.0.48`；Forge（72 项）`j`×92 停在末项 `1.21.1-52.0.0`、`k`×92 回到首项。
+
 ## 2027-01-01 — fix: 启动日志补充内存并统一步骤样式
 
 ### 变更

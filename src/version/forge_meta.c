@@ -115,9 +115,9 @@ char *pick_fabric_loader(char **versions, int count) {
     mvprintw(row - 1, 4, "j/k: move  Enter: confirm  q: cancel");
 
     int c = getch();
-    if (c == 'j' || (c == KEY_DOWN && sel < count - 1))
+    if ((c == 'j' || c == KEY_DOWN) && sel < count - 1)
       sel++;
-    if (c == 'k' || (c == KEY_UP && sel > 0))
+    if ((c == 'k' || c == KEY_UP) && sel > 0)
       sel--;
     if (c == '\n')
       break;
@@ -361,9 +361,9 @@ char *pick_forge_version(char **versions, int count,
     mvprintw(row - 1, 4, "j/k: move  Enter: confirm  q: cancel");
 
     int c = getch();
-    if (c == 'j' || (c == KEY_DOWN && sel < count - 1))
+    if ((c == 'j' || c == KEY_DOWN) && sel < count - 1)
       sel++;
-    if (c == 'k' || (c == KEY_UP && sel > 0))
+    if ((c == 'k' || c == KEY_UP) && sel > 0)
       sel--;
     if (c == '\n')
       break;
