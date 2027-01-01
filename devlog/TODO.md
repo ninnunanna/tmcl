@@ -32,7 +32,15 @@
       成功且不生成 `tmcl.json`，同名 `1.21.1` 目录不受影响，原有 `tmcl.json`
       随目录保留；重命名为已存在的版本被拒绝，两个版本目录保持不变。
 - [ ] 5. 无下载进度条与 SHA1 校验；check & complete 只检查存在性
-- [ ] 6. 缺 MemAvailable 时 MemTotal 回退算出约 49%
+- [x] 6. 缺 MemAvailable 时 MemTotal 回退算出约 49%：
+      `src/config/config.c` 新增 `auto_memory_mb()` 分段算法，`detect_memory_mb()`
+      完整读取 `/proc/meminfo`（先记 MemTotal 再读 MemAvailable，不再提前 break），
+      有 MemAvailable 时扣 256 MiB 后按五段斜率分配，缺 MemAvailable 时用
+      `(MemTotal - 1 GiB) × 0.5` 估算后走同一分段；结果夹 512–16384 MiB、
+      按 64 MiB 向下对齐，无有效数据回退 2048。同步更新 `AGENTS.md`、
+      `docs/features/version-config.md`。验证：`make clean && make` 0 warning；
+      19 个模拟 `/proc/meminfo` 场景全部通过，真实环境启动假 Java 得到
+      `-Xmx5952m`（8 GiB MemAvailable）与配置页 `auto(6848)`（10 GiB）。
 - [x] 7. 离线皮肤弹窗写着可清空，留空却保持当前路径；路径不校验：
       `src/account/account.c` 的 `set_skin_popup()` 留空回车清空 `skin_path`，
       Esc/Ctrl-C 取消并保持原值；新增 `valid_skin_file()` 校验存在、普通文件、
@@ -51,6 +59,16 @@
       `make clean && make` 0 warning；tmux 实测元数据失败报错且未启动 Java，
       无效缓存被删除后重下失败不启动，有效缓存与真实下载均正确注入。
 - [ ] 9. check & complete 不补下缺失的 asset index
+
+## 启动日志补充内存信息（2027-01-01，已实施）
+
+- [x] `src/version/version.c`：Java 行后新增 `==> Memory: N MB`；Java、
+      Memory、Main class、Asset index、Natives dir、Minecraft running
+      统一改为 `log_step(LOG_INFO, ...)` 蓝色 `==>`，退出行仍由 `log_task`
+      收尾；同步更新 `docs/specs/cli-output-style.md` 启动样张。验证：
+      `make clean && make` 0 warning；tmux + 假 `/proc/meminfo`/假 Java 实测
+      8 GiB → `Memory: 5952 MB` / `-Xmx5952m`，10 GiB → `Memory: 6848 MB` /
+      `-Xmx6848m`，6 行均为蓝色 `==>`。
 
 ## memory 校验补全（2026-12-28，已实施）
 

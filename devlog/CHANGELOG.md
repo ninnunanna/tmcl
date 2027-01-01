@@ -1,5 +1,46 @@
 # TMCL 开发日志
 
+## 2027-01-01 — fix: 启动日志补充内存并统一步骤样式
+
+### 变更
+- ✅ `src/version/version.c`：启动日志在 Java 行后新增 `==> Memory: N MB`；
+  Java、Memory、Main class、Asset index、Natives dir、Minecraft running
+  统一改用 `log_step(LOG_INFO, ...)` 输出蓝色 `==>`，最终退出行仍由
+  `log_task` 收尾。
+- ✅ `docs/specs/cli-output-style.md`：同步更新启动流程输出样张。
+
+### 验证
+- `make clean && make` 0 warning。
+- tmux + 假 `/proc/meminfo`/假 Java：同一 `auto(9999)` 配置下，8 GiB
+  `MemAvailable` 启动 `-Xmx5952m`，10 GiB 启动 `-Xmx6848m`，日志分别显示
+  `==> Memory: 5952 MB` 与 `==> Memory: 6848 MB`；ANSI 捕获确认 6 行均为
+  `\033[1;34m==>`，`>>> Launching` 保持三色。
+
+## 2027-01-01 — fix: 重写自动内存分配与 MemTotal 回退
+
+### 背景
+`detect_memory_mb()` 遇到第一行 `MemTotal` 就 `break`，永远读不到后面的
+`MemAvailable`；该分支先乘 `7/10`，循环后又乘 `0.70`，实际得到约 49% 总内存。
+
+### 变更
+- ✅ `src/config/config.c`：新增 `auto_memory_mb()`：有 `MemAvailable` 时先扣
+  256 MiB 预留，再按可用内存五段线性分配（斜率 0.8/0.7/0.4/0.2/0.15）；
+  缺 `MemAvailable` 时用 `(MemTotal - 1 GiB) × 0.5` 估算后走同一分段；结果
+  限制在 512–16384 MiB 并按 64 MiB 向下对齐，无有效数据回退 2048。
+- ✅ `src/config/config.c`：`detect_memory_mb()` 改为完整读取 `/proc/meminfo`，
+  先记录 `MemTotal`、再读取 `MemAvailable`，不再提前 `break` 或重复乘 0.7。
+- ✅ `AGENTS.md`、`docs/features/version-config.md`：同步自动内存算法与
+  已知问题说明；`devlog/TODO.md` 勾选第 6 项。
+
+### 验证
+- `make clean && make` 0 warning。
+- 19 个模拟 `/proc/meminfo` 场景（有/无 `MemAvailable`、无有效数据）全部通过：
+  有 `MemAvailable` 时 0.5/1/2/4/8/16/64 GiB 分别得到 512/576/1408/3072/5952/9280/16384 MiB；
+  无 `MemAvailable` 时 2/8/16/64/128 GiB 分别得到 512/2624/5568/12544/16384 MiB；
+  无有效数据回退 2048 MiB。
+- 真实环境 tmux + 假 Java 启动：8 GiB `MemAvailable` 时 argv 为 `-Xmx5952m`；
+  配置页输入 `auto` 在 10 GiB 场景显示 `auto(6848)` 并写入 `tmcl.json`。
+
 ## 2027-01-01 — fix: authlib-injector 下载失败报错并中止启动
 
 ### 背景

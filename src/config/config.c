@@ -262,29 +262,62 @@ void config_page(int ch, int *middlep, ConfigState *state) {
 }
 
 // 自动检测系统可用内存并返回合适的 Minecraft 内存分配（MB）
+// 根据 /proc/meminfo 的 MemTotal/MemAvailable 计算自动内存（MiB）。
+// 缺少 MemAvailable 时用 (MemTotal - 1 GiB) * 0.5 估算可用内存。
+static int auto_memory_mb(long mem_total_kb, long mem_available_kb) {
+  double available_mb;
+  if (mem_available_kb > 0) {
+    available_mb = (double)mem_available_kb / 1024.0;
+  } else if (mem_total_kb > 0) {
+    available_mb = ((double)mem_total_kb / 1024.0 - 1024.0) * 0.5;
+    if (available_mb < 0)
+      available_mb = 0;
+  } else {
+    return 2048;
+  }
+
+  // 预留 256 MiB 给系统，剩余可用内存按五段递减比例分配
+  double u = available_mb - 256.0;
+  if (u < 0)
+    u = 0;
+
+  double h;
+  if (u <= 4096.0)
+    h = 0.8 * u;
+  else if (u <= 8192.0)
+    h = 3276.8 + 0.7 * (u - 4096.0);
+  else if (u <= 16384.0)
+    h = 6144.0 + 0.4 * (u - 8192.0);
+  else if (u <= 32768.0)
+    h = 9420.8 + 0.2 * (u - 16384.0);
+  else
+    h = 12697.6 + 0.15 * (u - 32768.0);
+
+  if (h < 512.0)
+    h = 512.0;
+  if (h > 16384.0)
+    h = 16384.0;
+
+  // 向下对齐到 64 MiB；加极小量避免浮点边界误差导致少对齐一档
+  int mb = (int)(h + 1e-9);
+  return (mb / 64) * 64;
+}
+
 static int detect_memory_mb() {
   FILE *f = fopen("/proc/meminfo", "r");
   if (!f)
     return 2048;
   char line[256];
-  long mem_kb = 0;
+  long mem_total_kb = 0;
+  long mem_available_kb = 0;
   while (fgets(line, sizeof(line), f)) {
-    if (sscanf(line, "MemAvailable: %ld", &mem_kb) == 1)
+    if (sscanf(line, "MemTotal: %ld", &mem_total_kb) == 1)
+      continue;
+    if (sscanf(line, "MemAvailable: %ld", &mem_available_kb) == 1)
       break;
-    if (sscanf(line, "MemTotal: %ld", &mem_kb) == 1) {
-      mem_kb = mem_kb * 7 / 10; // 70% of total as fallback
-      break;
-    }
   }
   fclose(f);
-  if (mem_kb <= 0)
-    return 2048;
-  int mb = (int)((double)mem_kb / 1024 * 0.70);
-  if (mb < 512)
-    mb = 512;
-  if (mb > 32768)
-    mb = 32768;
-  return mb;
+  return auto_memory_mb(mem_total_kb, mem_available_kb);
 }
 
 // 从配置值中提取内存大小（MB），若为 auto 则重新检测并更新配置

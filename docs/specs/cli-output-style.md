@@ -202,8 +202,12 @@ log_step(LOG_ERR, "ERROR: %d file(s) failed to download", n);
 
 ```
 >>> Launching 1.20.1-forge (forge)
-    Main class: cpw.mods.bootstraplauncher.BootstrapLauncher
-    Java: /usr/lib/jvm/java-17-openjdk/bin/java
+==> Java: /usr/lib/jvm/java-17-openjdk/bin/java (required major version: 17)
+==> Memory: 4096 MB
+==> Main class: cpw.mods.bootstraplauncher.BootstrapLauncher
+==> Asset index: 17
+==> Natives dir: /home/user/.minecraft/versions/1.20.1-forge/natives
+==> Minecraft running (PID: 12345)
 ==> Minecraft exited with code 0
 ```
 

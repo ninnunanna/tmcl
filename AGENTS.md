@@ -101,7 +101,7 @@ build/                  # .o 产物，目录结构与 src/ 对应
 | 索引 | key | 默认值 | 说明 | 配置页显示 |
 |------|-----|--------|------|-----------|
 | 0 | `java_path` | `auto` | 三栏选择器：auto / 自动检测 / 用户添加 | 是 |
-| 1 | `memory` | `auto`（显示 `auto(N)`） | 读 /proc/meminfo 取 70% MemAvailable，夹 512–32768 MB，失败回退 2048 | 是 |
+| 1 | `memory` | `auto`（显示 `auto(N)`） | 读 /proc/meminfo：有 MemAvailable 时先扣 256 MiB 预留，再按可用内存分段分配（0.8/0.7/0.4/0.2/0.15）；缺 MemAvailable 时按 (MemTotal - 1 GiB) × 0.5 估算后走同一分段；结果夹 512–16384 MiB 并按 64 MiB 向下对齐，无有效数据回退 2048；手动值 512–32768 | 是 |
 | 2 | `game_dir` | `$HOME/.minecraft` | 游戏目录 | 是 |
 | 3 | `jvm_args` | `""` | 全局追加 JVM 参数 | 是 |
 | 4 | `download_source` | `Official` | Official / BMCLAPI（BMCLAPI = 选中后只走镜像，不回退官方，见 `docs/specs/dependencies.md`） | 是 |

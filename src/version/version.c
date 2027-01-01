@@ -802,10 +802,11 @@ void begin_version(VersionState *state, ConfigState *ConfigState) {
   if (ov[0] && strcmp(ov, "auto") != 0) {
     args[ac++] = strdup(ov);
     tofree[fc++] = args[ac - 1];
-    log_note("Java: " B("%s") " (version override)", ov);
+    log_step(LOG_INFO, "Java: " B("%s") " (version override)", ov);
   } else if (!ov[0] && strcmp(ConfigState->items[0].value, "auto") != 0) {
     args[ac++] = ConfigState->items[0].value;
-    log_note("Java: " B("%s") " (global config)", ConfigState->items[0].value);
+    log_step(LOG_INFO, "Java: " B("%s") " (global config)",
+             ConfigState->items[0].value);
   } else {
     int jmajor = state->versions[idx].javaMajor;
     if (jmajor > 0 &&
@@ -813,17 +814,20 @@ void begin_version(VersionState *state, ConfigState *ConfigState) {
       args[ac++] = strdup(java_bin);
       tofree[fc++] = args[ac - 1];
       if (ov[0])
-        log_note("Java: " B("%s") " (version override: auto, major version: "
-                               B("%d") ")",
+        log_step(LOG_INFO,
+                 "Java: " B("%s") " (version override: auto, major version: "
+                                 B("%d") ")",
                  java_bin, jmajor);
       else
-        log_note("Java: " B("%s") " (required major version: " B("%d") ")",
+        log_step(LOG_INFO,
+                 "Java: " B("%s") " (required major version: " B("%d") ")",
                  java_bin, jmajor);
     } else {
       args[ac++] = "/usr/bin/java";
-      log_note("Java: /usr/bin/java (fallback)");
+      log_step(LOG_INFO, "Java: /usr/bin/java (fallback)");
     }
   }
+  log_step(LOG_INFO, "Memory: " B("%d") " MB", mem_mb);
   args[ac++] = mem_arg;
 
   // ---- JVM 参数 ----
@@ -942,9 +946,9 @@ void begin_version(VersionState *state, ConfigState *ConfigState) {
     cJSON_Delete(parent_json);
 
   // ---- 输出信息 ----
-  log_note("Main class: " B("%s"), main_class);
-  log_note("Asset index: " B("%s"), asset_index);
-  log_note("Natives dir: " B("%s"), natives_dir);
+  log_step(LOG_INFO, "Main class: " B("%s"), main_class);
+  log_step(LOG_INFO, "Asset index: " B("%s"), asset_index);
+  log_step(LOG_INFO, "Natives dir: " B("%s"), natives_dir);
 
   // ---- 执行 ----
   if (chdir(gdir) != 0) {
@@ -959,7 +963,7 @@ void begin_version(VersionState *state, ConfigState *ConfigState) {
               strerror(errno));
     exit(1);
   } else if (pid > 0) {
-    log_note("Minecraft running (PID: " B("%d") ")", pid);
+    log_step(LOG_INFO, "Minecraft running (PID: " B("%d") ")", pid);
     int status;
     pid_t r;
     // SIGWINCH 等信号会中断 waitpid (EINTR)：ncurses 安装的 SIGWINCH

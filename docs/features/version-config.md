@@ -69,8 +69,9 @@
 | 纯十进制数字 | 直接作为 MB 数 |
 
 - 版本级只接受 512–32768，UI 会校验（见下）；启动时 `begin_version` 也按同一范围校验，非法或越界时回退全局 `config_get_memory_mb()`。
-- `"auto"` 走 `config_get_memory_mb()`：`/proc/meminfo` 的 `MemAvailable` × 0.70，夹在 512–32768，失败回退 2048。
-- 全局 `auto` 检测出来后会**回写**成 `auto(<MB>)` 显示在配置页。
+- `"auto"` 走 `config_get_memory_mb()`：每次启动重新读取 `/proc/meminfo`，先算可用内存 `A`（有 `MemAvailable` 时用它；否则用 `max((MemTotal - 1 GiB) × 0.5, 0)`），再扣 256 MiB 预留得 `U = max(A - 256, 0)`，按下列分段计算 `H`，最后夹到 512–16384 MiB 并按 64 MiB 向下对齐；`/proc/meminfo` 无有效数据时回退 2048。
+  分段（`U` 单位 MiB）：`U ≤ 4096: 0.8U`；`4096 < U ≤ 8192: 3276.8 + 0.7(U - 4096)`；`8192 < U ≤ 16384: 6144.0 + 0.4(U - 8192)`；`16384 < U ≤ 32768: 9420.8 + 0.2(U - 16384)`；`U > 32768: 12697.6 + 0.15(U - 32768)`。
+- 全局 `auto` 检测出来后会**回写**成 `auto(<MB>)` 显示在配置页；每次启动版本时仍会重新探测并更新内存中的显示值。
 - 最终拼成 `-Xmx<N>m`。
 
 ## jvm_args
@@ -156,15 +157,14 @@ Version Config: 1.20.1-forge
 
 - Memory 在 UI 与启动时都校验：版本级仅接受 512–32768 的纯数字（或
   `auto` / 空串继承），非法或越界回退全局；全局配置页同样限制
-  512–32768，`config_get_memory_mb()` 对纯数字结果再做一次 clamp。
+  512–32768，`config_get_memory_mb()` 对纯数字结果再做一次 clamp；全局
+  `auto` 自动分配结果限制在 512–16384。
 - `java_path` 写入时不校验文件是否存在、是否可执行——只有配置页的"用户添加"
   路径会校验 `access(X_OK)` 并 `realpath` 去重。
 - 超过 255 字符的 java 路径在写入 `java_override[256]` 时会被截断。
 
 ## 已知问题
 
-- **全局 auto 内存的 MemTotal 回退算了两遍 0.7**（`src/config/config.c:253` 与 `:260`），
-  没有 `MemAvailable` 的机器上会得到 49% 而不是 70%；有 `MemAvailable` 时不受影响。
 - `download_source`、`isolate` 等全局项**没有**版本级覆盖，只有这三项有。
 
 ## 改这里要同步的文件
