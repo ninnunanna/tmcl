@@ -1691,9 +1691,10 @@ static void new_account_popup(AccountState *state) {
       return;
     }
 
-    // 检查重名
+    // 检查重名：只比较离线账户，不同类型允许同名（例如 Microsoft 与离线同名）
     for (int i = 0; i < state->account_count; i++) {
-      if (strcmp(state->accounts[i].username, clean) == 0) {
+      if (strcmp(state->accounts[i].type, "offline") == 0 &&
+          strcmp(state->accounts[i].username, clean) == 0) {
         mvprintw(5, 3, "Account '%s' already exists!", clean);
         mvprintw(7, 3, "Press any key to return...");
         getch();

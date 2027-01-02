@@ -108,6 +108,8 @@ Yggdrasil 刷新成功后把新的 `access_token` 与 `client_token` 都写回 `
 - 输入不用 `getnstr`：它按字节截断，会在半个 UTF-8 字符上切断、退格也只能删一个字节；
   `read_username()` 用 `getch()` 逐字节收，退格删整个字符，只显示完整的字符
 - 失败一定有提示（太长 / 非法字符 / 非法 UTF-8 / locale 非 UTF-8），不再静默返回
+- 重名检查只比较同为 `offline` 的账户：Microsoft / LittleSkin / third_party 与
+  离线账户允许同名，离线账户之间仍不允许同名
 
 ## 账户类型
 

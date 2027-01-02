@@ -1,5 +1,23 @@
 # TMCL 开发日志
 
+## 2027-01-02 — fix: 同名离线账户被跨类型重名检查误拦
+
+### 背景
+已登录 Microsoft 账户时，添加与它同名的离线账户会报 `Account 'xxx' already exists!`：
+`new_account_popup()` 的重名检查直接比较所有账户的 `username`，没有区分 `type`。
+
+### 变更
+- ✅ `src/account/account.c`：离线账户重名检查只比较 `type == "offline"` 的账户；
+  Microsoft / LittleSkin / 自定义 Yggdrasil 与离线账户允许同名（账户按数组位置和
+  `selected` 选择，没有按用户名查找的逻辑）。
+- ✅ `docs/specs/account-system.md`：补充同名规则。
+
+### 验证
+- `make clean && make` 通过（仅 `src/version/install_ui.c:86` 有上一提交遗留的
+  unused `row` warning，未在本修复中改动）。
+- tmux 实测：预置 `microsoft Test` 后添加离线 `Test` 成功，列表显示两条同名账户，
+  `accounts.json` 写入两条；再次添加离线 `Test` 仍提示 `Account 'Test' already exists!`。
+
 ## 2027-01-01 — fix: 安装页选择器光标越界
 
 ### 背景
