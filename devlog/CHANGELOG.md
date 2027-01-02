@@ -1,5 +1,24 @@
 # TMCL 开发日志
 
+## 2027-01-02 — fix: 在线账户重复登录同一角色未查重
+
+### 背景
+同一 LittleSkin 账号可以选择相同角色重复登录，Microsoft / 自定义 Yggdrasil 登录
+成功后也直接追加账户，没有检查是否已存在。
+
+### 变更
+- ✅ `src/account/account.c`：新增 `account_exists()`（同 `type` + 同 `uuid`，
+  `third_party` 另要求 `auth_server` 相同）与 `show_duplicate_account()`；
+  Microsoft / LittleSkin / 自定义 Yggdrasil 登录成功后命中已有账户时提示
+  `Account '<name>' already exists!` 并返回；离线重名提示也改用同一函数。
+- ✅ `docs/specs/account-system.md`：新增「重复账户检查」规则。
+
+### 验证
+- `make clean && make` 通过（仅既有 `src/version/install_ui.c:86` unused `row` warning）。
+- 本地假 Yggdrasil + tmux：LittleSkin 首次添加 `LsRole` 成功、第二次被拦截；
+  自定义 Yggdrasil 首次添加 `SameRole` 成功、第二次被拦截；`accounts.json` 未新增重复项。
+- 回归：已有 `microsoft Test` 时添加离线 `Test` 仍成功，重复添加离线 `Test` 被拦截。
+
 ## 2027-01-02 — fix: 同名离线账户被跨类型重名检查误拦
 
 ### 背景
