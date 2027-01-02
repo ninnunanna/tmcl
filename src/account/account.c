@@ -1570,6 +1570,28 @@ static NameCheck check_offline_name(const char *in, char *out, size_t cap) {
   return chars == 0 ? NAME_BAD_CHAR : NAME_OK;
 }
 
+// 判断是否已存在同一账户/角色：同类型 + 同 UUID；third_party 另按服务器区分
+static int account_exists(const AccountState *state, const char *type,
+                          const char *uuid, const char *auth_server) {
+  for (int i = 0; i < state->account_count; i++) {
+    const AccountInfo *a = &state->accounts[i];
+    if (strcmp(a->type, type) != 0 || strcmp(a->uuid, uuid) != 0)
+      continue;
+    if (auth_server && strcmp(a->auth_server, auth_server) != 0)
+      continue;
+    return 1;
+  }
+  return 0;
+}
+
+static void show_duplicate_account(const char *name) {
+  clear();
+  mvprintw(5, 3, "Account '%s' already exists!", name);
+  mvprintw(7, 3, "Press any key to return...");
+  getch();
+  clear();
+}
+
 // ======================== 新建账户弹窗 ========================
 static void new_account_popup(AccountState *state) {
   // ---- Step 0: 检查是否已有 Microsoft 账户 ----
@@ -1627,6 +1649,11 @@ static void new_account_popup(AccountState *state) {
     if (!ms_full_login(ms_name, sizeof(ms_name), ms_uuid, sizeof(ms_uuid),
                        ms_mc_token, sizeof(ms_mc_token), ms_refresh,
                        sizeof(ms_refresh))) {
+      return;
+    }
+
+    if (account_exists(state, "microsoft", ms_uuid, NULL)) {
+      show_duplicate_account(ms_name);
       return;
     }
 
@@ -1691,13 +1718,11 @@ static void new_account_popup(AccountState *state) {
       return;
     }
 
-    // 检查重名
+    // 检查重名：只比较离线账户，不同类型允许同名（例如 Microsoft 与离线同名）
     for (int i = 0; i < state->account_count; i++) {
-      if (strcmp(state->accounts[i].username, clean) == 0) {
-        mvprintw(5, 3, "Account '%s' already exists!", clean);
-        mvprintw(7, 3, "Press any key to return...");
-        getch();
-        clear();
+      if (strcmp(state->accounts[i].type, "offline") == 0 &&
+          strcmp(state->accounts[i].username, clean) == 0) {
+        show_duplicate_account(clean);
         return;
       }
     }
@@ -1765,6 +1790,11 @@ static void new_account_popup(AccountState *state) {
       mvprintw(7, 3, "Press any key to return...");
       getch();
       clear();
+      return;
+    }
+
+    if (account_exists(state, "littleskin", ls_uuid, NULL)) {
+      show_duplicate_account(ls_name);
       return;
     }
 
@@ -1843,6 +1873,11 @@ static void new_account_popup(AccountState *state) {
       mvprintw(7, 4, "Press any key to return...");
       getch();
       clear();
+      return;
+    }
+
+    if (account_exists(state, "third_party", yu_uuid, server_url)) {
+      show_duplicate_account(yu_name);
       return;
     }
 

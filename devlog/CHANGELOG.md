@@ -18,6 +18,43 @@ ncurses 启用 `keypad()` 后方向键返回 `KEY_UP`/`KEY_DOWN`，但部分选�
 - tmux 实测：三个配置选择器用方向键上下切换并写入 `tmcl.json`；模组加载器弹窗
   方向键切换高亮；模拟 Yggdrasil 双角色用方向键选到第二个角色并写入 `accounts.json`。
 
+## 2027-01-02 — fix: 在线账户重复登录同一角色未查重
+
+### 背景
+同一 LittleSkin 账号可以选择相同角色重复登录，Microsoft / 自定义 Yggdrasil 登录
+成功后也直接追加账户，没有检查是否已存在。
+
+### 变更
+- ✅ `src/account/account.c`：新增 `account_exists()`（同 `type` + 同 `uuid`，
+  `third_party` 另要求 `auth_server` 相同）与 `show_duplicate_account()`；
+  Microsoft / LittleSkin / 自定义 Yggdrasil 登录成功后命中已有账户时提示
+  `Account '<name>' already exists!` 并返回；离线重名提示也改用同一函数。
+- ✅ `docs/specs/account-system.md`：新增「重复账户检查」规则。
+
+### 验证
+- `make clean && make` 通过（仅既有 `src/version/install_ui.c:86` unused `row` warning）。
+- 本地假 Yggdrasil + tmux：LittleSkin 首次添加 `LsRole` 成功、第二次被拦截；
+  自定义 Yggdrasil 首次添加 `SameRole` 成功、第二次被拦截；`accounts.json` 未新增重复项。
+- 回归：已有 `microsoft Test` 时添加离线 `Test` 仍成功，重复添加离线 `Test` 被拦截。
+
+## 2027-01-02 — fix: 同名离线账户被跨类型重名检查误拦
+
+### 背景
+已登录 Microsoft 账户时，添加与它同名的离线账户会报 `Account 'xxx' already exists!`：
+`new_account_popup()` 的重名检查直接比较所有账户的 `username`，没有区分 `type`。
+
+### 变更
+- ✅ `src/account/account.c`：离线账户重名检查只比较 `type == "offline"` 的账户；
+  Microsoft / LittleSkin / 自定义 Yggdrasil 与离线账户允许同名（账户按数组位置和
+  `selected` 选择，没有按用户名查找的逻辑）。
+- ✅ `docs/specs/account-system.md`：补充同名规则。
+
+### 验证
+- `make clean && make` 通过（仅 `src/version/install_ui.c:86` 有上一提交遗留的
+  unused `row` warning，未在本修复中改动）。
+- tmux 实测：预置 `microsoft Test` 后添加离线 `Test` 成功，列表显示两条同名账户，
+  `accounts.json` 写入两条；再次添加离线 `Test` 仍提示 `Account 'Test' already exists!`。
+
 ## 2027-01-01 — fix: 安装页选择器光标越界
 
 ### 背景

@@ -108,6 +108,15 @@ Yggdrasil 刷新成功后把新的 `access_token` 与 `client_token` 都写回 `
 - 输入不用 `getnstr`：它按字节截断，会在半个 UTF-8 字符上切断、退格也只能删一个字节；
   `read_username()` 用 `getch()` 逐字节收，退格删整个字符，只显示完整的字符
 - 失败一定有提示（太长 / 非法字符 / 非法 UTF-8 / locale 非 UTF-8），不再静默返回
+- 离线账户之间按 `username` 查重，不允许同名
+
+## 重复账户检查
+
+- 同一 `type` 且同一 `uuid` 的账户只允许存在一个；`third_party` 还要 `auth_server`
+  相同（不同 Yggdrasil 服务器可各自拥有角色）
+- Microsoft 重复登录同一档案、LittleSkin 重复登录同一角色、自定义 Yggdrasil
+  重复登录同一服务器的同一角色都会提示 `Account '<name>' already exists!` 并拒绝添加
+- 不同类型允许同名，例如已有 `microsoft Test` 时仍可添加离线 `Test`
 
 ## 账户类型
 
