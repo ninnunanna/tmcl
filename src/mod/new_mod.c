@@ -612,9 +612,11 @@ void action_modloader(NewModState *state, cJSON **mod_search_result) {
     ch = getch();
     switch (ch) {
     case 'j':
+    case KEY_DOWN:
       mod_loader_selected++;
       break;
     case 'k':
+    case KEY_UP:
       mod_loader_selected--;
       break;
     case '\n':

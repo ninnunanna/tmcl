@@ -610,9 +610,9 @@ static int ygg_login(const char *server, const char *email,
       }
       // mvprintw(7 + count, 4, "j/k: move  Enter: confirm");
       int c = getch();
-      if (c == 'j' && sel < count - 1)
+      if ((c == 'j' || c == KEY_DOWN) && sel < count - 1)
         sel++;
-      if (c == 'k' && sel > 0)
+      if ((c == 'k' || c == KEY_UP) && sel > 0)
         sel--;
       if (c == '\n')
         break;

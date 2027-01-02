@@ -1,5 +1,23 @@
 # TMCL 开发日志
 
+## 2027-01-02 — fix: 部分选择器不支持方向键
+
+### 背景
+ncurses 启用 `keypad()` 后方向键返回 `KEY_UP`/`KEY_DOWN`，但部分选择器只判断了
+`h`/`j`/`k`/`l`，导致界面能用字母移动却不能按方向键。
+
+### 变更
+- ✅ `src/config/config.c`：`download_source`、`mod_source`、`isolate` 三个二选一
+  选择器补充 `KEY_UP`/`KEY_DOWN`。
+- ✅ `src/account/account.c`：Yggdrasil 多角色选择器补充 `KEY_UP`/`KEY_DOWN`。
+- ✅ `src/mod/new_mod.c`：模组加载器筛选弹窗补充 `KEY_UP`/`KEY_DOWN`。
+- ✅ `AGENTS.md`：操作规范补充「字母键与方向键必须同步支持」。
+
+### 验证
+- `make clean && make` 通过（仅既有 `src/version/install_ui.c:86` unused `row` warning）。
+- tmux 实测：三个配置选择器用方向键上下切换并写入 `tmcl.json`；模组加载器弹窗
+  方向键切换高亮；模拟 Yggdrasil 双角色用方向键选到第二个角色并写入 `accounts.json`。
+
 ## 2027-01-01 — fix: 安装页选择器光标越界
 
 ### 背景

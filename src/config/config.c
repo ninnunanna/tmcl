@@ -704,9 +704,9 @@ void change_config(ConfigState *state) {
           attroff(A_REVERSE);
       }
       int c = getch();
-      if (c == 'j' || c == 'l')
+      if (c == 'j' || c == 'l' || c == KEY_DOWN)
         sel = 1;
-      else if (c == 'k' || c == 'h')
+      else if (c == 'k' || c == 'h' || c == KEY_UP)
         sel = 0;
       else if (c == '\n') {
         strcpy(state->items[idx].value, opts[sel]);
@@ -735,9 +735,9 @@ void change_config(ConfigState *state) {
           attroff(A_REVERSE);
       }
       int c = getch();
-      if (c == 'j' || c == 'l')
+      if (c == 'j' || c == 'l' || c == KEY_DOWN)
         sel = 1;
-      else if (c == 'k' || c == 'h')
+      else if (c == 'k' || c == 'h' || c == KEY_UP)
         sel = 0;
       else if (c == '\n') {
         strcpy(state->items[idx].value, opts[sel]);
@@ -793,9 +793,9 @@ void change_config(ConfigState *state) {
           attroff(A_REVERSE);
       }
       int c = getch();
-      if (c == 'j' || c == 'l')
+      if (c == 'j' || c == 'l' || c == KEY_DOWN)
         sel = 1;
-      else if (c == 'k' || c == 'h')
+      else if (c == 'k' || c == 'h' || c == KEY_UP)
         sel = 0;
       else if (c == '\n') {
         strcpy(state->items[idx].value, opts[sel]);
