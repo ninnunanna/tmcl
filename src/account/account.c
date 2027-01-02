@@ -1498,8 +1498,7 @@ static int read_text_line(int row, int col, char *out, size_t cap, int mask) {
     if (b < 32)
       continue; // ASCII 控制字符
     int n = utf8_seq_len(b);
-    if (n == 0 ||
-        len + (size_t)n >= cap) // 非法首字节 / 超限
+    if (n == 0 || len + (size_t)n >= cap) // 非法首字节 / 超限
       continue;
     cur_start = len;
     out[len++] = (char)c;
@@ -1586,8 +1585,8 @@ static int account_exists(const AccountState *state, const char *type,
 
 static void show_duplicate_account(const char *name) {
   clear();
-  mvprintw(5, 3, "Account '%s' already exists!", name);
-  mvprintw(7, 3, "Press any key to return...");
+  mvprintw(2, 3, "Account '%s' already exists!", name);
+  mvprintw(4, 3, "Press any key to return...");
   getch();
   clear();
 }
@@ -1711,8 +1710,8 @@ static void new_account_popup(AccountState *state) {
       else
         msg = "Invalid username: only letters, digits, '_', '-' and "
               "Chinese characters are allowed.";
-      mvprintw(5, 3, "%s", msg);
-      mvprintw(7, 3, "Press any key to return...");
+      mvprintw(2, 3, "%s", msg);
+      mvprintw(4, 3, "Press any key to return...");
       getch();
       clear();
       return;
@@ -1785,9 +1784,9 @@ static void new_account_popup(AccountState *state) {
                    ls_name, sizeof(ls_name), ls_token, sizeof(ls_token),
                    ls_client, sizeof(ls_client), ls_err, sizeof(ls_err))) {
       clear();
-      mvprintw(5, 3, "%s",
+      mvprintw(2, 3, "%s",
                ls_err[0] ? ls_err : "Login failed. Check email/password.");
-      mvprintw(7, 3, "Press any key to return...");
+      mvprintw(4, 3, "Press any key to return...");
       getch();
       clear();
       return;
@@ -1868,9 +1867,9 @@ static void new_account_popup(AccountState *state) {
                    yu_name, sizeof(yu_name), yu_token, sizeof(yu_token),
                    yu_client, sizeof(yu_client), yu_err, sizeof(yu_err))) {
       clear();
-      mvprintw(5, 4, "%s",
+      mvprintw(2, 4, "%s",
                yu_err[0] ? yu_err : "Login failed. Check URL/email/password.");
-      mvprintw(7, 4, "Press any key to return...");
+      mvprintw(4, 4, "Press any key to return...");
       getch();
       clear();
       return;
@@ -1907,7 +1906,7 @@ static void new_account_popup(AccountState *state) {
 //--- 没有正版错误弹窗---
 void no_microsoft(void) {
   clear();
-  mvprintw(3, 3, "Please login to microsoft account first.");
+  mvprintw(2, 3, "Please login to microsoft account first.");
   mvprintw(4, 3, "Press any key to go back");
   getch();
   clear();
@@ -1981,7 +1980,7 @@ static int valid_skin_file(const char *path, char *err, size_t err_cap) {
   size_t n = fread(head, 1, sizeof(head), fp);
   fclose(fp);
 
-  static const unsigned char png_sig[8] = {0x89, 'P', 'N', 'G',
+  static const unsigned char png_sig[8] = {0x89, 'P',  'N',  'G',
                                            0x0d, 0x0a, 0x1a, 0x0a};
   if (n < sizeof(head) || memcmp(head, png_sig, sizeof(png_sig)) != 0 ||
       memcmp(head + 12, "IHDR", 4) != 0) {
@@ -1993,8 +1992,7 @@ static int valid_skin_file(const char *path, char *err, size_t err_cap) {
   unsigned height = ((unsigned)head[20] << 24) | ((unsigned)head[21] << 16) |
                     ((unsigned)head[22] << 8) | (unsigned)head[23];
   if (width != 64 || height != 64) {
-    snprintf(err, err_cap, "PNG skin must be 64x64 (got %ux%u)", width,
-             height);
+    snprintf(err, err_cap, "PNG skin must be 64x64 (got %ux%u)", width, height);
     return 0;
   }
   return 1;
